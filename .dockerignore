@@ -5,7 +5,6 @@ node_modules
 .cache
 .git
 .github
-.claude
 .photo-review
 .env
 .env.*
