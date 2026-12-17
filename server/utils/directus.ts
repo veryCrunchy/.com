@@ -1,5 +1,5 @@
 import { createDirectus, readItems, rest, staticToken } from "@directus/sdk";
-import type { H3Event } from "h3";
+import { createError, type H3Event } from "h3";
 
 import type {
   CmsAsset,
@@ -333,6 +333,15 @@ const PROJECT_FIELDS = [
   "footer_live",
   "status_label",
 ] as const;
+
+/**
+ * A failed Directus request must not look like "no content": an empty 200 would be cached by the
+ * route rules and shown to every visitor until it expires. Throwing keeps errors out of the cache.
+ */
+function directusUnavailable(source: string, error: unknown): never {
+  console.error(`[directus] ${source} failed:`, error);
+  throw createError({ statusCode: 502, statusMessage: "Content service unavailable" });
+}
 
 export function getDirectusClient(event?: H3Event) {
   const config = useRuntimeConfig(event);
@@ -784,8 +793,8 @@ export async function readDirectusPosts(
     )) as DirectusPost[];
 
     return posts.map((post) => normalizePostSummary(event, post));
-  } catch {
-    return [];
+  } catch (error) {
+    directusUnavailable("readDirectusPosts", error);
   }
 }
 
@@ -816,8 +825,8 @@ export async function readDirectusPostBySlug(
     )) as DirectusPost[];
 
     return post ? normalizePost(event, post) : null;
-  } catch {
-    return null;
+  } catch (error) {
+    directusUnavailable("readDirectusPostBySlug", error);
   }
 }
 
@@ -924,8 +933,8 @@ export async function readDirectusPhotos(
     return photosWithMotionCounts.map((photo) =>
       normalizePhoto(event, photo, setsByPhotoId.get(String(photo.id)) ?? [])
     );
-  } catch {
-    return [];
+  } catch (error) {
+    directusUnavailable("readDirectusPhotos", error);
   }
 }
 
@@ -998,8 +1007,8 @@ export async function readDirectusPhotoBySlug(
       });
 
     return normalizePhoto(event, photo, sets, timelines);
-  } catch {
-    return null;
+  } catch (error) {
+    directusUnavailable("readDirectusPhotoBySlug", error);
   }
 }
 
@@ -1193,8 +1202,8 @@ export async function readDirectusPhotosets(
     );
 
     return photosetsWithPhotos.map((ps) => normalizePhotosetSummary(event, ps));
-  } catch {
-    return [];
+  } catch (error) {
+    directusUnavailable("readDirectusPhotosets", error);
   }
 }
 
@@ -1217,8 +1226,8 @@ export async function readDirectusTimelines(
 
     const timelinesWithEntries = await attachPhotosToTimelines(client, timelines);
     return timelinesWithEntries.map((timeline) => normalizeTimelineSummary(event, timeline));
-  } catch {
-    return [];
+  } catch (error) {
+    directusUnavailable("readDirectusTimelines", error);
   }
 }
 
@@ -1247,8 +1256,8 @@ export async function readDirectusTimelineBySlug(
 
     const [timelineWithEntries] = await attachPhotosToTimelines(client, [timeline]);
     return timelineWithEntries ? normalizeTimeline(event, timelineWithEntries) : null;
-  } catch {
-    return null;
+  } catch (error) {
+    directusUnavailable("readDirectusTimelineBySlug", error);
   }
 }
 
@@ -1278,8 +1287,8 @@ export async function readDirectusPhotosetBySlug(
     const [photosetWithPhotos] = await attachPhotosToPhotosets(client, [photoset]);
 
     return photosetWithPhotos ? normalizePhotoset(event, photosetWithPhotos) : null;
-  } catch {
-    return null;
+  } catch (error) {
+    directusUnavailable("readDirectusPhotosetBySlug", error);
   }
 }
 
@@ -1298,8 +1307,8 @@ export async function readDirectusProjects(event: H3Event | undefined) {
     )) as DirectusProject[];
 
     return projects.map(normalizeProject);
-  } catch {
-    return [];
+  } catch (error) {
+    directusUnavailable("readDirectusProjects", error);
   }
 }
 
@@ -1383,8 +1392,7 @@ export async function readDirectusChapters(event: H3Event | undefined) {
     )) as DirectusChapter[];
 
     return chapters.map(normalizeChapter);
-  } catch (e) {
-    console.error("readDirectusChapters error:", e);
-    return [];
+  } catch (error) {
+    directusUnavailable("readDirectusChapters", error);
   }
 }
