@@ -89,10 +89,10 @@ export default defineNuxtConfig({
   runtimeConfig: {
     // Server-only Directus token. Optional for public read-only pages, but required
     // for local schema scripts and write-backed server routes such as street delivery intake.
-    directusToken: process.env.DIRECTUS_TOKEN,
-    photoIngestAiApiKey: process.env.PHOTO_INGEST_AI_API_KEY,
-    photoIngestAiBaseUrl: process.env.PHOTO_INGEST_AI_BASE_URL,
-    photoIngestAiModel: process.env.PHOTO_INGEST_AI_MODEL,
+    directusToken: process.env.DIRECTUS_TOKEN || "",
+    photoIngestAiApiKey: process.env.PHOTO_INGEST_AI_API_KEY || "",
+    photoIngestAiBaseUrl: process.env.PHOTO_INGEST_AI_BASE_URL || "",
+    photoIngestAiModel: process.env.PHOTO_INGEST_AI_MODEL || "",
     public: {
       directusUrl: process.env.NUXT_PUBLIC_DIRECTUS_URL || "",
       siteUrlDisplay: process.env.NUXT_PUBLIC_SITE_URL_DISPLAY || "",
