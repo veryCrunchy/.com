@@ -1,26 +1,13 @@
 {
   "home": {
-    "seoTitle": "{name} — fullstack developer en fotograaf",
-    "frameCaption": "fr. {number} — {title}",
-    "intro": "Ik ben 18, kom uit Nederland en heb alles zelf geleerd. Ik bouw webapps, tools en {exist}. Sinds kort heb ik een camera, en nu heb ik een reden om naar buiten te gaan.",
-    "introMarked": "dingen waarvan ik wil dat ze bestaan",
-    "lede": "Ik lever liever iets echts op dan dat de architectuur in één keer perfect is, dus het meeste gebeurt openbaar {github}. Ik run {obiente}.",
-    "ledeAvailable": "Ik lever liever iets echts op dan dat de architectuur in één keer perfect is, dus het meeste gebeurt openbaar {github}. Ik run {obiente}, en ik sta open voor freelance werk.",
     "onGithub": "op GitHub",
     "workTitle": "dingen die ik maakte",
-    "obiente": "Cloud en Uppe. horen bij {obiente}, waar ik oprichter en CEO ben. Software die echt gratis te gebruiken is: AGPL-3.0, zelf te hosten, geen startup en niet uit op een exit.",
     "selectedFrames": "uitgelichte foto's",
     "latestRoll": "laatste rolletje",
     "handpicked": "met de hand gekozen, {count} foto's",
     "allPhotos": "alle foto's",
-    "aboutQuote": "Geen diploma, {marked}",
-    "aboutQuoteMarked": "geen bootcamp.",
-    "about1": "Gewoon jaren documentatie lezen, dingen kapotmaken en uitzoeken hoe ze werken. Ik ben gestopt met school en heb die tijd achter mijn computer gebruikt om mezelf te leren programmeren. Geen plan, alleen nieuwsgierigheid en veel tijd.",
-    "about2": "De camera kwam later en veranderde best veel. Ik maak ook muziek. Op deze site komt dat allemaal samen.",
-    "about3": "Dagelijks werk ik met TypeScript, Vue en Nuxt, Node, Go, Tailwind, GSAP, Docker, Postgres en Redis. Mijn eigen foto's maak ik met een Fujifilm X-T5 en de XF 16-80mm, en ik bewerk ze in DxO PhotoLab. De camera doet er minder toe dan waar je hem op richt.",
     "writingTitle": "blog",
     "noPosts": "nog niets gepubliceerd.",
-    "support": "Alles wat ik bouw is gratis en open source, zonder advertenties. Had je er iets aan? {coffee} of {sponsor}.",
     "coffee": "Trakteer me op een koffie",
     "sponsor": "sponsor me op GitHub"
   }

@@ -107,7 +107,7 @@ export interface DirectusPhoto {
   id: string;
   status?: string | null;
   slug: string;
-  title: string;
+  title?: string | null;
   description?: string | null;
   image?: string | DirectusAsset | null;
   published_at?: string | null;
@@ -124,6 +124,34 @@ export interface DirectusPhoto {
   motion_frame_count?: number | null;
   shots?: DirectusPhotoShot[] | null;
   shot_count?: number | null;
+  image_watermarked?: string | DirectusAsset | null;
+  crops?: DirectusPhotoCrop[] | null;
+  translations?: DirectusTranslation[] | null;
+}
+
+/** A row of a <collection>_translations junction: overrides the English base fields for one language. */
+export interface DirectusTranslation {
+  id?: number;
+  languages_code: string;
+  title?: string | null;
+  description?: string | null;
+}
+
+/** One piece of site copy, addressed by the i18n key the page asks for. */
+export interface DirectusSiteText {
+  id: number;
+  key: string;
+  value?: string | null;
+  translations?: Array<{ languages_code: string; value?: string | null }> | null;
+}
+
+export interface DirectusPhotoCrop {
+  id: number;
+  photos_id: number | string;
+  sort: number | null;
+  aspect?: string | null;
+  image?: string | DirectusAsset | null;
+  image_watermarked?: string | DirectusAsset | null;
 }
 
 export interface DirectusPhotoMotionFrame {
@@ -181,6 +209,7 @@ export interface DirectusPhotoset {
   published_at?: string | null;
   tags?: string[] | null;
   photos?: DirectusPhotosetPhoto[] | null;
+  translations?: DirectusTranslation[] | null;
 }
 
 export interface DirectusTimelinePhoto {
@@ -284,6 +313,8 @@ export interface DirectusSchema {
   photos: DirectusPhoto[];
   photos_motion_frames: DirectusPhotoMotionFrame[];
   photos_shots: DirectusPhotoShot[];
+  photos_crops: DirectusPhotoCrop[];
+  site_texts: DirectusSiteText[];
   photo_locations: DirectusLocation[];
   camera_bodies: DirectusCameraBody[];
   lenses: DirectusLens[];
@@ -307,6 +338,8 @@ export interface CmsAsset {
   downloadFilename: string | null;
   url: string;
   fallbackUrl: string | null;
+  /** The original file, served as an attachment. */
+  downloadUrl: string | null;
   previewUrl: string | null;
   srcset: string | null;
   previewSrcset: string | null;
@@ -402,6 +435,7 @@ export interface CmsPost extends CmsPostSummary {
 export interface CmsPhotoSummary {
   id: string;
   slug: string;
+  /** Empty when the photo has no title; show its frame number instead. */
   title: string;
   description: string | null;
   publishedAt: string | null;
@@ -414,6 +448,10 @@ export interface CmsPhotoSummary {
   lensMeta: CmsLensMeta | null;
   tags: string[];
   image: CmsAsset | null;
+  /** The same frame with the watermark, when there is one. */
+  imageWatermarked: CmsAsset | null;
+  /** Other crops of the same frame. */
+  crops: CmsPhotoCrop[];
   hasMotion: boolean;
   motionFrameCount: number;
   motionFrames: CmsMotionFrame[];
@@ -421,6 +459,14 @@ export interface CmsPhotoSummary {
   shots: CmsPhotoShot[];
   sets?: CmsSetRef[];
   timelines?: CmsTimelineRef[];
+  /** Where the photo sits in its set, so a photo without a title can go by its frame number. */
+  frame?: CmsPhotoFrame | null;
+}
+
+export interface CmsPhotoFrame {
+  number: number;
+  total: number;
+  set: CmsSetRef;
 }
 
 export interface CmsMotionFrame {
@@ -436,6 +482,14 @@ export interface CmsPhotoShot {
   title: string | null;
   description: string | null;
   image: CmsAsset | null;
+}
+
+export interface CmsPhotoCrop {
+  id: number;
+  sort: number | null;
+  aspect: string | null;
+  image: CmsAsset | null;
+  imageWatermarked: CmsAsset | null;
 }
 
 export interface CmsPhotosetSummary {

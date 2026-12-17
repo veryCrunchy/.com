@@ -3,9 +3,10 @@
 
   import type { CmsTimelineSummary } from "~/types/directus";
 
+  const cmsLocale = useCmsLocale();
   const { data, pending, error } = await useAsyncData(
-    "cms-timelines",
-    () => $fetch<{ timelines: CmsTimelineSummary[] }>("/api/cms/timelines"),
+    () => `cms-timelines-${cmsLocale.value}`,
+    () => $fetch<{ timelines: CmsTimelineSummary[] }>("/api/cms/timelines", { query: { locale: cmsLocale.value } }),
     {
       lazy: true,
       default: () => ({ timelines: [] as CmsTimelineSummary[] }),

@@ -1,5 +1,5 @@
 import { createDirectus, readItems, rest, staticToken } from "@directus/sdk";
-import { createError, type H3Event } from "h3";
+import { createError, getQuery, type H3Event } from "h3";
 
 import type {
   CmsAsset,
@@ -10,6 +10,8 @@ import type {
   CmsLocationMeta,
   CmsMotionFrame,
   CmsPhoto,
+  CmsPhotoCrop,
+  CmsPhotoFrame,
   CmsPhotoShot,
   CmsPhotoset,
   CmsPhotosetSummary,
@@ -30,6 +32,8 @@ import type {
   DirectusLens,
   DirectusLocation,
   DirectusPhoto,
+  DirectusPhotoCrop,
+  DirectusTranslation,
   DirectusPhotoMotionFrame,
   DirectusPhotoShot,
   DirectusTimeline,
@@ -40,6 +44,7 @@ import type {
   DirectusProject,
   DirectusSchema,
   DirectusSiteSettings,
+  DirectusSiteText,
 } from "~/types/directus";
 import { DEFAULT_CMS_SITE_SETTINGS } from "~/types/directus";
 
@@ -80,6 +85,26 @@ const POST_FIELDS = [
   {
     cover_image: ["id", "title", "description", "width", "height", "filename_download"],
   },
+] as const;
+
+const ASSET_FIELDS = ["id", "title", "description", "width", "height", "filename_download"] as const;
+
+const TRANSLATION_FIELDS = { translations: ["languages_code", "title", "description"] } as const;
+
+/** Watermarked version and alternate crops, shared by every photo field list. */
+const PHOTO_VARIANT_FIELDS = [
+  { image_watermarked: ASSET_FIELDS },
+  {
+    crops: [
+      "id",
+      "photos_id",
+      "sort",
+      "aspect",
+      { image: ASSET_FIELDS },
+      { image_watermarked: ASSET_FIELDS },
+    ],
+  },
+  TRANSLATION_FIELDS,
 ] as const;
 
 const PHOTO_FIELDS = [
@@ -140,6 +165,7 @@ const PHOTO_FIELDS = [
       },
     ],
   },
+  ...PHOTO_VARIANT_FIELDS,
 ] as const;
 
 const PHOTO_DETAIL_FIELDS = [
@@ -157,6 +183,7 @@ const PHOTOSET_BASE_FIELDS = [
   {
     cover_image: ["id", "title", "description", "width", "height", "filename_download"],
   },
+  TRANSLATION_FIELDS,
 ] as const;
 
 const PHOTOSET_PHOTO_FIELDS = [
@@ -220,25 +247,13 @@ const PHOTOSET_PHOTO_FIELDS = [
           },
         ],
       },
-      {
-        shots: [
-          "id",
-          "photos_id",
-          "sort",
-          "role",
-          "title",
-          "description",
-          {
-            shot_file: ["id", "title", "description", "width", "height", "filename_download"],
-          },
-        ],
-      },
+      ...PHOTO_VARIANT_FIELDS,
     ],
   },
 ] as const;
 
 const PHOTO_SET_LINK_FIELDS = [
-  { photosets_id: ["id", "slug", "title", "status"] },
+  { photosets_id: ["id", "slug", "title", "status", TRANSLATION_FIELDS] },
 ] as const;
 
 const TIMELINE_BASE_FIELDS = [
@@ -306,6 +321,7 @@ const TIMELINE_ENTRY_FIELDS = [
           },
         ],
       },
+      ...PHOTO_VARIANT_FIELDS,
     ],
   },
 ] as const;
@@ -341,6 +357,31 @@ const PROJECT_FIELDS = [
 function directusUnavailable(source: string, error: unknown): never {
   console.error(`[directus] ${source} failed:`, error);
   throw createError({ statusCode: 502, statusMessage: "Content service unavailable" });
+}
+
+export type CmsLocale = "en" | "nl";
+
+/**
+ * The content language for this request. Pages pass ?locale=; the English base fields are the
+ * default, so anything else falls back to them. The query string is part of the route cache key.
+ */
+export function getCmsLocale(event?: H3Event): CmsLocale {
+  if (!event) return "en";
+  return getQuery(event).locale === "nl" ? "nl" : "en";
+}
+
+/** Title and description in the request's language, falling back field by field to the base text. */
+function localizeText<T extends { title?: string | null; description?: string | null; translations?: DirectusTranslation[] | null }>(
+  event: H3Event | undefined,
+  item: T
+) {
+  const locale = getCmsLocale(event);
+  const row = (item.translations ?? []).find((translation) => translation?.languages_code === locale);
+
+  return {
+    title: row?.title?.trim() || item.title || "",
+    description: row?.description?.trim() || item.description || null,
+  };
 }
 
 export function getDirectusClient(event?: H3Event) {
@@ -379,7 +420,7 @@ export function buildDirectusAssetUrl(
   const query = new URLSearchParams();
 
   const mergedParams = {
-    format: "auto",
+    format: "webp",
     withoutEnlargement: "true",
     ...(params || {}),
   };
@@ -465,14 +506,14 @@ function normalizeAsset(
   const srcset = srcsetWidths
     ? buildDirectusSrcset(event, asset, srcsetWidths, {
         ...params,
-        format: "auto",
+        format: "webp",
         withoutEnlargement: "true",
       })
     : null;
   const previewSrcset = srcsetWidths
     ? buildDirectusSrcset(event, asset, srcsetWidths, {
         ...(previewParams || params),
-        format: "auto",
+        format: "webp",
         withoutEnlargement: "true",
       })
     : null;
@@ -485,6 +526,7 @@ function normalizeAsset(
     downloadFilename: directusAsset?.filename_download ?? null,
     url,
     fallbackUrl,
+    downloadUrl: fallbackUrl ? `${fallbackUrl}?download` : null,
     previewUrl,
     srcset,
     previewSrcset,
@@ -631,6 +673,13 @@ export function normalizePost(
   };
 }
 
+/** Display size, square preview and srcset widths for a photo's main image and its variants. */
+const PHOTO_IMAGE_PARAMS: [Record<string, string | number>, Record<string, string | number>, number[]] = [
+  { width: 2200, quality: 82 },
+  { width: 960, height: 960, quality: 74, fit: "cover" },
+  [640, 960, 1400, 2200],
+];
+
 export function normalizePhotoSummary(
   event: H3Event | undefined,
   photo: DirectusPhoto
@@ -653,11 +702,13 @@ export function normalizePhotoSummary(
           ).length
         : 0;
 
+  const text = localizeText(event, photo);
+
   return {
     id: photo.id,
     slug: photo.slug,
-    title: photo.title,
-    description: photo.description || null,
+    title: text.title,
+    description: text.description,
     publishedAt: photo.published_at || null,
     takenAt: photo.taken_at || null,
     location: (typeof photo.location_ref === "object" ? photo.location_ref?.title : null) || photo.location || null,
@@ -672,16 +723,26 @@ export function normalizePhotoSummary(
     motionFrames: normalizeMotionFrames(event, photo.motion_frames),
     shotCount,
     shots: normalizePhotoShots(event, photo.shots),
-    image: normalizeAsset(event, photo.image, {
-      width: 2200,
-      quality: 82,
-    }, {
-      width: 960,
-      height: 960,
-      quality: 74,
-      fit: "cover",
-    }, [640, 960, 1400, 2200]),
+    image: normalizeAsset(event, photo.image, ...PHOTO_IMAGE_PARAMS),
+    imageWatermarked: normalizeAsset(event, photo.image_watermarked, ...PHOTO_IMAGE_PARAMS),
+    crops: normalizePhotoCrops(event, photo.crops),
   };
+}
+
+function normalizePhotoCrops(
+  event: H3Event | undefined,
+  crops?: DirectusPhotoCrop[] | null
+): CmsPhotoCrop[] {
+  return (crops ?? [])
+    .filter((crop) => crop.image && typeof crop.image === "object")
+    .sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0))
+    .map((crop) => ({
+      id: crop.id,
+      sort: crop.sort ?? null,
+      aspect: crop.aspect || null,
+      image: normalizeAsset(event, crop.image, ...PHOTO_IMAGE_PARAMS),
+      imageWatermarked: normalizeAsset(event, crop.image_watermarked, ...PHOTO_IMAGE_PARAMS),
+    }));
 }
 
 export function normalizeMotionFrames(
@@ -907,7 +968,7 @@ export async function readDirectusPhotos(
       })
     )) as Array<{
       photos_id: string | number;
-      photosets_id: { id: number; slug: string; title: string; status?: string | null } | number;
+      photosets_id: { id: number; slug: string; title: string; status?: string | null; translations?: DirectusTranslation[] | null } | number;
     }>;
 
     const setsByPhotoId = new Map<string, CmsSetRef[]>();
@@ -925,7 +986,7 @@ export async function readDirectusPhotos(
       group.push({
         id: link.photosets_id.id,
         slug: link.photosets_id.slug,
-        title: link.photosets_id.title,
+        title: localizeText(event, link.photosets_id).title,
       });
       setsByPhotoId.set(String(link.photos_id), group);
     }
@@ -956,9 +1017,8 @@ export async function readDirectusPhotoBySlug(
           status: {
             _eq: "published",
           },
-          slug: {
-            _eq: slug,
-          },
+          // Photos are addressed by id; a title-based slug from an older link still finds its photo.
+          ...(/^\d+$/.test(slug) ? { id: { _eq: Number(slug) } } : { slug: { _eq: slug } }),
         },
         limit: 1,
       })
@@ -982,8 +1042,8 @@ export async function readDirectusPhotoBySlug(
           (row.photosets_id as { status?: string | null }).status === "published"
       )
       .map((row) => {
-        const ps = row.photosets_id as { id: number; slug: string; title: string };
-        return { id: ps.id, slug: ps.slug, title: ps.title };
+        const ps = row.photosets_id as { id: number; slug: string; title: string; translations?: DirectusTranslation[] | null };
+        return { id: ps.id, slug: ps.slug, title: localizeText(event, ps).title };
       });
 
     const timelineLinks = (await client.request(
@@ -1006,7 +1066,26 @@ export async function readDirectusPhotoBySlug(
         return { id: timeline.id, slug: timeline.slug, title: timeline.title };
       });
 
-    return normalizePhoto(event, photo, sets, timelines);
+    // Position in its (first) set: an untitled photo is shown as that frame number.
+    let frame: CmsPhotoFrame | null = null;
+
+    if (sets[0]) {
+      const setLinks = (await client.request(
+        readItems("photosets_photos", {
+          fields: ["photos_id"] as never,
+          filter: { photosets_id: { _eq: sets[0].id } },
+          sort: ["sort", "id"],
+          limit: -1,
+        })
+      )) as Array<{ photos_id: string | number }>;
+      const position = setLinks.findIndex((link) => String(link.photos_id) === String(photo.id));
+
+      if (position >= 0) {
+        frame = { number: position + 1, total: setLinks.length, set: sets[0] };
+      }
+    }
+
+    return { ...normalizePhoto(event, photo, sets, timelines), frame };
   } catch (error) {
     directusUnavailable("readDirectusPhotoBySlug", error);
   }
@@ -1020,11 +1099,13 @@ export function normalizePhotosetSummary(
     .filter((p) => p.photos_id && typeof p.photos_id === "object")
     .sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
 
+  const text = localizeText(event, photoset);
+
   return {
     id: photoset.id,
     slug: photoset.slug,
-    title: photoset.title,
-    description: photoset.description || null,
+    title: text.title,
+    description: text.description,
     publishedAt: photoset.published_at || null,
     tags: photoset.tags || [],
     coverImage: normalizeAsset(event, photoset.cover_image, {
@@ -1394,5 +1475,56 @@ export async function readDirectusChapters(event: H3Event | undefined) {
     return chapters.map(normalizeChapter);
   } catch (error) {
     directusUnavailable("readDirectusChapters", error);
+  }
+}
+
+/** Message tree vue-i18n can merge: { home: { intro: "..." } }. */
+export type CmsTextTree = { [key: string]: string | CmsTextTree };
+
+/**
+ * vue-i18n reads "@" as a linked message and "|" as a plural separator. Site copy is written
+ * by hand in Directus, so those are taken literally; {placeholders} keep working.
+ */
+function escapeMessageSyntax(text: string) {
+  return text.replace(/[@|]/g, (char) => `{'${char}'}`);
+}
+
+/**
+ * The site's content copy from Directus, in the request's language, as a nested message tree
+ * keyed like the locale files. A missing translation falls back to the English value.
+ */
+export async function readDirectusSiteTexts(event: H3Event | undefined): Promise<CmsTextTree> {
+  const client = getDirectusClient(event);
+  if (!client) return {};
+
+  try {
+    const rows = (await client.request(
+      readItems("site_texts", {
+        fields: ["key", "value", { translations: ["languages_code", "value"] }] as never,
+        limit: -1,
+      })
+    )) as DirectusSiteText[];
+
+    const locale = getCmsLocale(event);
+    const tree: CmsTextTree = {};
+
+    for (const row of rows) {
+      const translated = (row.translations ?? []).find((entry) => entry?.languages_code === locale)?.value;
+      const text = translated?.trim() ? translated : row.value;
+      const path = String(row.key || "").split(".").filter(Boolean);
+
+      if (!text || !path.length) continue;
+
+      let node = tree;
+      for (const part of path.slice(0, -1)) {
+        const next = node[part];
+        node = node[part] = typeof next === "object" ? next : {};
+      }
+      node[path[path.length - 1]!] = escapeMessageSyntax(text);
+    }
+
+    return tree;
+  } catch (error) {
+    directusUnavailable("readDirectusSiteTexts", error);
   }
 }

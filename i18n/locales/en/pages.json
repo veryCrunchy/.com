@@ -1,16 +1,16 @@
 {
   "contact": {
     "seoTitle": "Contact",
-    "seoDescription": "Get in touch about photos, a website or app, or anything else.",
     "title": "contact",
-    "lede": "Want photos of something, need a website or app built, or just want to say hi? {marked} and I'll get back to you.",
-    "ledeMarked": "Write me a message",
-    "replyTime": "I read everything myself, usually within a few days.",
     "sent": "Thanks, {name}. Your message is in. I'll reply to {email}.",
     "name": "your name",
     "email": "your email",
     "about": "it's about",
-    "kinds": { "photos": "photos", "development": "a website or app", "other": "something else" },
+    "kinds": {
+      "photos": "photos",
+      "development": "a website or app",
+      "other": "something else"
+    },
     "message": "message",
     "send": "send message",
     "sending": "sending…",
@@ -23,9 +23,7 @@
   },
   "blog": {
     "seoTitle": "Blog",
-    "seoDescription": "Writing, notes, and project posts from veryCrunchy.",
     "title": "blog",
-    "lede": "Notes on the things I build and the photos I take, when I have something worth writing down.",
     "empty": "nothing published yet. i'm writing the first one.",
     "readingTime": "{n} min read",
     "back": "← all writing"

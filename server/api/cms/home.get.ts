@@ -1,3 +1,4 @@
+import { warmAssets } from "~/server/utils/asset-warmer";
 import {
   readDirectusPhotos,
   readDirectusPosts,
@@ -16,6 +17,8 @@ export default defineEventHandler(async (event) => {
     readDirectusProjects(event),
     readDirectusChapters(event),
   ]);
+
+  warmAssets([highlights, recentPhotos]);
 
   return {
     site,

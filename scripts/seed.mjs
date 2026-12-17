@@ -398,15 +398,16 @@ const PHOTOS_SCHEMA = {
         interface: "input",
         width: "half",
         options: { slug: true, trim: true },
-        note: "URL-safe identifier. Used in /photos/[slug]",
+        note: "Optional. Photos live at /photos/<id>; a slug only keeps an older title-based link working.",
       },
-      schema: { is_nullable: false, is_unique: true },
+      schema: { is_nullable: true, is_unique: true },
     },
     {
       field: "title",
       type: "string",
-      meta: { interface: "input", width: "half", required: true },
-      schema: { is_nullable: false },
+      // Optional: a photo without a title is shown by its frame number.
+      meta: { interface: "input", width: "half" },
+      schema: { is_nullable: true },
     },
     {
       field: "description",

@@ -14,7 +14,6 @@
     "switchTo": "Schakel naar {language}"
   },
   "colophon": {
-    "text": "colofon — gezet in Bricolage Grotesque en IBM Plex Mono. Gebouwd met Nuxt, Directus en GSAP;",
     "source": "broncode op GitHub"
   },
   "error": {

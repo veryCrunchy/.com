@@ -69,6 +69,7 @@ export default defineNuxtConfig({
   // Server-side SWR caching for CMS API routes
   routeRules: {
     "/api/cms/home": { cache: { maxAge: 300, swr: true } },
+    "/api/cms/texts": { cache: { maxAge: 300, swr: true } },
     "/api/cms/photos": { cache: { maxAge: 300, swr: true } },
     "/api/cms/photos-timeline": { cache: { maxAge: 600, swr: true } },
     "/api/cms/photos/**": { cache: { maxAge: 600, swr: true } },

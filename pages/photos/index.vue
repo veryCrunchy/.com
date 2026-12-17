@@ -6,11 +6,13 @@
 
   const { t } = useI18n();
   const { formatDate } = useLocaleDate();
+  const frameCaption = useFrameCaption();
 
+  const cmsLocale = useCmsLocale();
   const { data: shell } = await useCmsShell();
   const { data, pending: photosPending, error: photosError } = await useAsyncData(
-    "cms-photos",
-    () => $fetch("/api/cms/photos"),
+    () => `cms-photos-${cmsLocale.value}`,
+    () => $fetch("/api/cms/photos", { query: { locale: cmsLocale.value } }),
     {
       lazy: true,
       default: () => ({
@@ -21,16 +23,16 @@
   useLoadFailure(photosError, t("photos.loadFailed"));
 
   const { data: setsData, pending: setsPending } = await useAsyncData(
-    "cms-photosets",
-    () => $fetch("/api/cms/photosets"),
+    () => `cms-photosets-${cmsLocale.value}`,
+    () => $fetch("/api/cms/photosets", { query: { locale: cmsLocale.value } }),
     {
       lazy: true,
       default: () => ({ photosets: [] }),
     }
   );
   const { data: timelinesData, pending: timelinesPending } = await useAsyncData(
-    "cms-timelines",
-    () => $fetch("/api/cms/timelines"),
+    () => `cms-timelines-${cmsLocale.value}`,
+    () => $fetch("/api/cms/timelines", { query: { locale: cmsLocale.value } }),
     {
       lazy: true,
       default: () => ({ timelines: [] }),
@@ -191,7 +193,7 @@
 
       <ol class="roll">
         <li v-for="(photo, index) in latestSpread" :key="photo.id" class="roll-frame">
-          <NuxtLink :to="`/photos/${photo.slug}`" class="frame-link" data-cursor="photo">
+          <NuxtLink :to="`/photos/${photo.id}`" class="frame-link" data-cursor="photo">
             <PhotoAsset
               v-if="photo.image"
               :src="photo.image.url"
@@ -204,14 +206,14 @@
               :loading="index < 3 ? 'eager' : 'lazy'"
               :fetchpriority="index === 0 ? 'high' : 'auto'"
             />
-            <span class="caption">{{ t("photos.frameCaption", { number: frameNumber(index + 1), title: photo.title }) }}<template v-if="photo.hasMotion"> · {{ t("photos.moves") }}</template></span>
+            <span class="caption">{{ frameCaption(frameNumber(index + 1), photo.title) }}<template v-if="photo.hasMotion"> · {{ t("photos.moves") }}</template></span>
           </NuxtLink>
         </li>
       </ol>
 
       <ol v-if="latestRest.length" class="sheet sheet--loose">
         <li v-for="(photo, index) in latestRest" :key="photo.id">
-          <NuxtLink :to="`/photos/${photo.slug}`" class="frame-link" data-cursor="photo">
+          <NuxtLink :to="`/photos/${photo.id}`" class="frame-link" data-cursor="photo">
             <PhotoAsset
               v-if="photo.image"
               :src="photo.image.url"
@@ -222,7 +224,7 @@
               :alt="photo.image.alt || photo.title"
               :aspect-ratio="ratio(photo)"
             />
-            <span class="caption">{{ t("photos.frameCaption", { number: frameNumber(index + 6), title: photo.title }) }}<template v-if="photo.hasMotion"> · {{ t("photos.moves") }}</template></span>
+            <span class="caption">{{ frameCaption(frameNumber(index + 6), photo.title) }}<template v-if="photo.hasMotion"> · {{ t("photos.moves") }}</template></span>
           </NuxtLink>
         </li>
       </ol>
@@ -257,7 +259,7 @@
 
       <ol class="sheet">
         <li v-for="(photo, index) in roll.photos" :key="photo.id">
-          <NuxtLink :to="`/photos/${photo.slug}`" class="frame-link" data-cursor="photo">
+          <NuxtLink :to="`/photos/${photo.id}`" class="frame-link" data-cursor="photo">
             <PhotoAsset
               v-if="photo.image"
               :src="photo.image.url"
@@ -268,7 +270,7 @@
               :alt="photo.image.alt || photo.title"
               :aspect-ratio="ratio(photo)"
             />
-            <span class="caption">{{ t("photos.frameCaption", { number: frameNumber(index + 1), title: photo.title }) }}<template v-if="photo.hasMotion"> · {{ t("photos.moves") }}</template></span>
+            <span class="caption">{{ frameCaption(frameNumber(index + 1), photo.title) }}<template v-if="photo.hasMotion"> · {{ t("photos.moves") }}</template></span>
           </NuxtLink>
         </li>
       </ol>

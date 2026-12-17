@@ -1,3 +1,4 @@
+import { warmAssets } from "~/server/utils/asset-warmer";
 import { readDirectusPhotoBySlug } from "~/server/utils/directus";
 
 export default defineEventHandler(async (event) => {
@@ -18,6 +19,8 @@ export default defineEventHandler(async (event) => {
       statusMessage: "Photo not found.",
     });
   }
+
+  warmAssets(photo);
 
   return {
     photo,

@@ -7,10 +7,12 @@
   const slug = computed(() => String(route.params.slug || ""));
   const { t } = useI18n();
   const { formatDate, intlLocale } = useLocaleDate();
+  const frameCaption = useFrameCaption();
 
+  const cmsLocale = useCmsLocale();
   const { data, error } = await useAsyncData(
-    () => `cms-photoset-${slug.value}`,
-    () => $fetch<{ photoset: CmsPhotoset | null }>(`/api/cms/photosets/${slug.value}`)
+    () => `cms-photoset-${slug.value}-${cmsLocale.value}`,
+    () => $fetch<{ photoset: CmsPhotoset | null }>(`/api/cms/photosets/${slug.value}`, { query: { locale: cmsLocale.value } })
   );
 
   // An unknown slug used to render an empty shell with a 200. Serve a real error page instead.
@@ -165,7 +167,7 @@
   }
 
   const frameNumber = (index: number) => String(index + 1).padStart(2, "0");
-  const photoHref = (photo: CmsPhotoSummary) => `/photos/${photo.slug}?from=${photoset.value.slug}`;
+  const photoHref = (photo: CmsPhotoSummary) => `/photos/${photo.id}?from=${photoset.value.slug}`;
 
   // ── Viewer: one modal for the whole roll, so arrow keys step through the frames ──
   const viewerOpen = ref(false);
@@ -175,9 +177,11 @@
   const viewerGallery = computed(() =>
     photos.value.map((photo) => ({
       key: String(photo.id),
-      label: photo.title,
+      label: photo.title || null,
       description: photo.description,
       image: photo.image,
+      imageWatermarked: photo.imageWatermarked,
+      href: photoHref(photo),
       motionFrames: photo.motionFrames,
     }))
   );
@@ -226,7 +230,7 @@
             type="button"
             class="frame-open"
             :style="{ aspectRatio: frame.aspectRatio }"
-            :aria-label="t('photos.openInViewer', { title: frame.photo.title })"
+            :aria-label="t('photos.openInViewer', { title: frame.photo.title || frameCaption(frameNumber(frame.index)) })"
             data-cursor="photo"
             @click="openViewer(frame.index)"
           >
@@ -256,7 +260,7 @@
 
           <figcaption class="caption frame-caption">
             <NuxtLink :to="photoHref(frame.photo)" class="frame-link">
-              {{ t("photos.frameCaption", { number: frameNumber(frame.index), title: frame.photo.title }) }}
+              {{ frameCaption(frameNumber(frame.index), frame.photo.title) }}
             </NuxtLink>
             <span v-if="frame.photo.takenAt" class="frame-time">{{ formatTime(frame.photo.takenAt) }}</span>
             <button

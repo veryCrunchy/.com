@@ -1,9 +1,10 @@
 <script setup lang="ts">
   import { computed } from "vue";
 
+  const cmsLocale = useCmsLocale();
   const { data, pending, error } = await useAsyncData(
-    "cms-photos-timeline",
-    () => $fetch("/api/cms/photos-timeline"),
+    () => `cms-photos-timeline-${cmsLocale.value}`,
+    () => $fetch("/api/cms/photos-timeline", { query: { locale: cmsLocale.value } }),
     {
       lazy: true,
       default: () => ({ photos: [] }),
@@ -12,6 +13,7 @@
 
   const { t } = useI18n();
   const { formatDate } = useLocaleDate();
+  const frameCaption = useFrameCaption();
 
   useLoadFailure(error, t("photos.loadFailed"));
 
@@ -118,12 +120,12 @@
             :photo="photo"
             aspect-ratio="1 / 1"
             fit="cover"
-            :detail-href="`/photos/${photo.slug}`"
+            :detail-href="`/photos/${photo.id}`"
             :show-detail-button="false"
             sizes="(min-width: 72rem) 12rem, (min-width: 48rem) 22vw, 46vw"
           />
           <p class="day-caption">
-            <NuxtLink :to="`/photos/${photo.slug}`" class="caption day-caption-link">{{ t("photos.frameCaption", { number: frameNumber(index + 1), title: photo.title }) }}</NuxtLink>
+            <NuxtLink :to="`/photos/${photo.id}`" class="caption day-caption-link">{{ frameCaption(frameNumber(index + 1), photo.title) }}</NuxtLink>
             <span class="caption">
               <template v-if="formatTime(photo)">{{ formatTime(photo) }}</template>
               <template v-if="photo.sets?.[0]?.title"> · {{ photo.sets[0].title }}</template>

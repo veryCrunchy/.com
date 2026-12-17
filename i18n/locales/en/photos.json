@@ -1,6 +1,5 @@
 {
   "photos": {
-    "lede": "Photos from shoots and events I've worked on, newest first.",
     "loadingArchive": "loading the archive…",
     "loadingSets": "loading sets…",
     "loading": "loading…",
@@ -21,6 +20,7 @@
     "undated": "undated",
     "allPhotos": "all photos",
     "frameCaption": "fr. {number} — {title}",
+    "frameOnly": "fr. {number}",
     "seriesSet": "set · {count}",
     "seriesTimeline": "timeline · {count}",
     "seriesTitle": {
@@ -30,13 +30,13 @@
     },
     "andMore": "{places} and more",
     "openInViewer": "Open {title} in the viewer",
-    "playMotion": "play motion, {count} fr."
+    "playMotion": "play motion, {count} fr.",
+    "imageRetry": "try again",
+    "imageSlow": "still loading this photo…"
   },
   "byDay": {
     "seoTitle": "Photo Timeline",
-    "seoDescription": "A chronological timeline view of the photo archive.",
     "title": "by day",
-    "lede": "The same photos in the order I took them, one strip per day, so you can see how a walk actually went.",
     "summary": "{photos} over {days}, oldest first"
   },
   "photo": {
@@ -44,15 +44,12 @@
     "loadFailed": "Couldn't load this photo",
     "fallbackTitle": "Photo",
     "seoSection": "Photos",
-    "seoDescription": "Photography archive from veryCrunchy.",
     "navLabel": "Photo navigation",
     "position": "{current} of {total}",
     "loadingSet": "loading the set…",
     "loading": "loading the photo…",
     "openViewerLabel": "open viewer: {title}",
-    "openViewer": "open viewer",
     "playMoment": "play the moment",
-    "fullSize": "full size",
     "mainFrame": "Main frame",
     "shot": "Shot {number}",
     "posted": "{date} (posted)",
@@ -84,14 +81,23 @@
     "playFromFrame": "play the moment from frame {number}",
     "partOf": "part of",
     "kindSet": "set",
-    "kindTimeline": "timeline"
+    "kindTimeline": "timeline",
+    "crop": "{aspect}",
+    "frameTitle": "fr. {number}",
+    "watermark": "watermark",
+    "download": "download",
+    "cropOriginal": "original",
+    "cropLabel": "crop",
+    "watermarkOn": "on",
+    "watermarkOff": "off",
+    "fileLabel": "file",
+    "versionsLabel": "Versions of this photo"
   },
   "set": {
     "notFound": "Photoset not found",
     "loadFailed": "Photoset could not be loaded",
     "fallbackTitle": "Photoset",
     "seoSection": "Sets",
-    "seoDescription": "A photoset from veryCrunchy.",
     "crumbPhotos": "photos",
     "crumbSets": "sets",
     "empty": "nothing on this roll yet.",
@@ -101,9 +107,7 @@
   },
   "timelines": {
     "seoTitle": "Timelines",
-    "seoDescription": "Curated photo timelines with story-led sequencing.",
     "title": "timelines",
-    "lede": "Photos in the order they happened, with the story written in between. Closer to reading a session than flipping through it.",
     "loadFailed": "Couldn't load the timelines",
     "empty": "Nothing here yet. Everything I've shot so far is in {link}.",
     "archiveLink": "the photo archive"
@@ -112,7 +116,6 @@
     "notFound": "Timeline not found",
     "loadFailed": "Timeline could not be loaded",
     "fallbackTitle": "Timeline",
-    "seoDescription": "A story-led photo timeline.",
     "crumb": "timelines",
     "step": "step {number}",
     "empty": "nothing in this story yet.",
@@ -130,7 +133,9 @@
     "prevLabel": "previous frame",
     "nextLabel": "next frame",
     "close": "close",
-    "frame": "frame {number}"
+    "frame": "frame {number}",
+    "watermark": "watermark",
+    "details": "details"
   },
   "motion": {
     "status": "moment · {n} frame before the shot | moment · {n} frames before the shot",
@@ -141,5 +146,9 @@
     "viewButton": "View",
     "page": "page",
     "shotCount": "{n} shot | {n} shots"
+  },
+  "download": {
+    "confirm": "download",
+    "cancel": "cancel"
   }
 }

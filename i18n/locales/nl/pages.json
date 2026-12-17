@@ -1,16 +1,16 @@
 {
   "contact": {
     "seoTitle": "Contact",
-    "seoDescription": "Neem contact op over foto's, een website of app, of iets anders.",
     "title": "contact",
-    "lede": "Wil je foto's van iets, moet er een website of app gebouwd worden, of wil je gewoon hoi zeggen? {marked} en ik kom bij je terug.",
-    "ledeMarked": "Stuur me een bericht",
-    "replyTime": "Ik lees alles zelf, meestal binnen een paar dagen.",
     "sent": "Bedankt, {name}. Je bericht is binnen. Ik antwoord naar {email}.",
     "name": "je naam",
     "email": "je e-mail",
     "about": "het gaat over",
-    "kinds": { "photos": "foto's", "development": "een website of app", "other": "iets anders" },
+    "kinds": {
+      "photos": "foto's",
+      "development": "een website of app",
+      "other": "iets anders"
+    },
     "message": "bericht",
     "send": "verstuur bericht",
     "sending": "versturen…",
@@ -23,9 +23,7 @@
   },
   "blog": {
     "seoTitle": "Blog",
-    "seoDescription": "Teksten, notities en projectposts van veryCrunchy.",
     "title": "blog",
-    "lede": "Notities over wat ik bouw en de foto's die ik maak, als ik iets heb dat het opschrijven waard is.",
     "empty": "nog niets gepubliceerd. ik schrijf aan de eerste.",
     "readingTime": "{n} min lezen",
     "back": "← alle posts"

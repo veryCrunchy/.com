@@ -7,10 +7,12 @@
   const slug = computed(() => String(route.params.slug || ""));
   const { t } = useI18n();
   const { formatDate, intlLocale } = useLocaleDate();
+  const frameCaption = useFrameCaption();
 
+  const cmsLocale = useCmsLocale();
   const { data, error } = await useAsyncData(
-    () => `cms-timeline-${slug.value}`,
-    () => $fetch<{ timeline: CmsTimeline | null }>(`/api/cms/timelines/${slug.value}`)
+    () => `cms-timeline-${slug.value}-${cmsLocale.value}`,
+    () => $fetch<{ timeline: CmsTimeline | null }>(`/api/cms/timelines/${slug.value}`, { query: { locale: cmsLocale.value } })
   );
 
   // An unknown slug used to render an empty shell with a 200. Serve a real error page instead.
@@ -244,8 +246,8 @@
             </button>
 
             <figcaption class="caption step-caption">
-              <NuxtLink :to="`/photos/${step.photo.slug}`" class="step-link">
-                {{ t("photos.frameCaption", { number: String(step.index + 1).padStart(2, "0"), title: step.photo.title }) }}
+              <NuxtLink :to="`/photos/${step.photo.id}`" class="step-link">
+                {{ frameCaption(String(step.index + 1).padStart(2, "0"), step.photo.title) }}
               </NuxtLink>
               <button
                 v-if="step.motionReady"

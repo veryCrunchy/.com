@@ -1,9 +1,14 @@
 <script setup lang="ts">
   import { computed, watch } from "vue";
 
+  import type { CmsAsset } from "~/types/directus";
+
   const route = useRoute();
+  // The address is /photos/<id>. An older title-based link still resolves and is sent on to it.
   const slug = computed(() => String(route.params.slug || ""));
   const { t } = useI18n();
+  const cmsLocale = useCmsLocale();
+  const frameCaption = useFrameCaption();
   const { formatDate } = useLocaleDate();
 
   const emptyPhoto = {
@@ -24,15 +29,18 @@
     hasMotion: false,
     motionFrameCount: 0,
     shotCount: 0,
+    imageWatermarked: null,
+    crops: [],
     sets: [],
+    frame: null,
     timelines: [],
     motionFrames: [],
     shots: [],
   };
 
   const { data, pending, error, status } = await useAsyncData(
-    () => `cms-photo-${slug.value}`,
-    () => $fetch(`/api/cms/photos/${slug.value}`),
+    () => `cms-photo-${slug.value}-${cmsLocale.value}`,
+    () => $fetch(`/api/cms/photos/${slug.value}`, { query: { locale: cmsLocale.value } }),
     {
       lazy: true,
       default: () => ({ photo: emptyPhoto }),
@@ -64,23 +72,34 @@
     throw initialFailure;
   }
 
+  // An older title-based link: send it on to the photo's own address.
+  function canonicalRedirect() {
+    const id = data.value?.photo?.id;
+    if (!id || String(id) === slug.value) return null;
+    return navigateTo({ path: `/photos/${id}`, query: route.query }, { redirectCode: 301, replace: true });
+  }
+
+  await canonicalRedirect();
+
   // Lazy client-side navigation settles later.
   if (import.meta.client) {
     watch(status, () => {
       const failure = loadFailure();
       if (failure) {
         showError(failure);
+        return;
       }
+      canonicalRedirect();
     });
   }
 
   const fromSet = computed(() => String(route.query.from || ""));
 
   const { data: setCtxData, pending: setPending } = await useAsyncData(
-    () => (fromSet.value ? `cms-photo-set-context-${fromSet.value}` : "__no-set-ctx__"),
+    () => (fromSet.value ? `cms-photo-set-context-${fromSet.value}-${cmsLocale.value}` : "__no-set-ctx__"),
     async () => {
       if (!fromSet.value) return null;
-      return $fetch(`/api/cms/photosets/${fromSet.value}`);
+      return $fetch(`/api/cms/photosets/${fromSet.value}`, { query: { locale: cmsLocale.value } });
     },
     {
       lazy: true,
@@ -93,7 +112,7 @@
 
   const photoIndexInSet = computed(() => {
     if (!setContext.value?.photos) return -1;
-    return setContext.value.photos.findIndex((p: { slug: string }) => p.slug === slug.value);
+    return setContext.value.photos.findIndex((p: { id: string | number }) => String(p.id) === String(photo.value.id));
   });
 
   const prevInSet = computed(() => {
@@ -107,7 +126,66 @@
     return setContext.value.photos[idx + 1];
   });
 
+  // ─── Untitled photos go by their frame number in the set ──────────────────
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const frameLabel = (number: number) => t("photo.frameTitle", { number: pad(number) });
+
+  /** Frame number in the set the visitor came from, or else in the photo's own set. */
+  const frameInSet = computed(() => {
+    if (setContext.value && photoIndexInSet.value >= 0) {
+      return { number: photoIndexInSet.value + 1, setTitle: setContext.value.title };
+    }
+
+    return photo.value.frame ? { number: photo.value.frame.number, setTitle: photo.value.frame.set.title } : null;
+  });
+
+  const displayTitle = computed(
+    () => photo.value.title || (frameInSet.value ? frameLabel(frameInSet.value.number) : t("photo.fallbackTitle"))
+  );
+
+  /** For the browser tab and link previews, where a bare frame number means nothing. */
+  const seoTitle = computed(
+    () => photo.value.title || (frameInSet.value ? `${frameInSet.value.setTitle}, ${frameLabel(frameInSet.value.number)}` : t("photo.fallbackTitle"))
+  );
+
+  const stepTitle = (step: { title: string }, offset: number) =>
+    step.title || frameLabel(photoIndexInSet.value + 1 + offset);
+
   const activeStill = computed(() => stillGallery.value[selectedStillIndex.value] || stillGallery.value[0] || null);
+
+  /** Shows the watermarked file instead of the clean one, for frames that have it. */
+  const showWatermark = ref(false);
+  /** Starts loading a version before it is picked, so the switch is instant more often. */
+  const MAIN_SIZES = "(min-width: 77.5rem) 70rem, 92vw";
+  const warmed = new Set<string>();
+
+  function warm(image: CmsAsset | null | undefined) {
+    if (!import.meta.client || !image?.url || warmed.has(image.url)) return;
+    warmed.add(image.url);
+
+    const loader = new Image();
+    loader.sizes = MAIN_SIZES;
+    if (image.srcset) loader.srcset = image.srcset;
+    loader.src = image.url;
+  }
+
+  const versionOf = (still: { image: CmsAsset | null; imageWatermarked?: CmsAsset | null } | null | undefined, watermark: boolean) =>
+    watermark && still?.imageWatermarked ? still.imageWatermarked : still?.image;
+
+  /** The frame as shot plus its other crops, as choices under the photo. */
+  const cropChoices = computed(() =>
+    stillGallery.value
+      .map((still, index) => ({ index, label: still.isPrimary ? t("photo.cropOriginal") : still.label, role: still.role }))
+      .filter((choice) => choice.role === "primary" || choice.role === "crop")
+  );
+
+  /** Other shots from the same moment get the filmstrip; crops are chosen under the photo. */
+  const filmstrip = computed(() =>
+    stillGallery.value.map((still, index) => ({ ...still, index })).filter((still) => still.role !== "crop")
+  );
+  const activeImage = computed(() =>
+    showWatermark.value && activeStill.value?.imageWatermarked ? activeStill.value.imageWatermarked : activeStill.value?.image || null
+  );
   const activeStillIsPrimary = computed(() => activeStill.value?.isPrimary !== false);
 
   const dimensionsLabel = computed(() => {
@@ -174,9 +252,20 @@
           description: photo.value.description || null,
           role: "primary",
           image: photo.value.image,
+          imageWatermarked: photo.value.imageWatermarked,
           isPrimary: true,
         }]
       : [];
+
+    const crops = (photo.value.crops || []).map((crop) => ({
+      key: `crop-${crop.id}`,
+      label: crop.aspect || t("photo.cropLabel"),
+      description: null,
+      role: "crop",
+      image: crop.image,
+      imageWatermarked: crop.imageWatermarked,
+      isPrimary: false,
+    }));
 
     const shots = (photo.value.shots || []).map((shot, index) => ({
       key: `shot-${shot.id || index}`,
@@ -184,10 +273,11 @@
       description: shot.description || null,
       role: shot.role || "alternate",
       image: shot.image,
+      imageWatermarked: null,
       isPrimary: false,
     }));
 
-    return [...primary, ...shots].filter((entry) => entry.image);
+    return [...primary, ...crops, ...shots].filter((entry) => entry.image);
   });
 
   const motionStrip = computed(() =>
@@ -211,6 +301,8 @@
   const viewerGallery = computed(() =>
     stillGallery.value.map((item) => ({
       ...item,
+      // A photo on its own needs no caption in the viewer; with crops it says which one this is.
+      label: item.isPrimary ? (stillGallery.value.length > 1 ? (photo.value.crops?.length ? t("photo.cropOriginal") : item.label) : null) : item.label,
       motionFrames: item.isPrimary ? photo.value.motionFrames : [],
     }))
   );
@@ -226,11 +318,11 @@
   }
 
   useSeoMeta({
-    title: computed(() => `${photo.value.title || t("photo.fallbackTitle")} | ${t("photo.seoSection")} | veryCrunchy`),
+    title: computed(() => `${seoTitle.value} | ${t("photo.seoSection")} | veryCrunchy`),
     description: computed(
       () => photo.value.description || t("photo.seoDescription")
     ),
-    ogTitle: computed(() => photo.value.title || t("photo.fallbackTitle")),
+    ogTitle: computed(() => seoTitle.value),
     ogDescription: computed(
       () => photo.value.description || t("photo.seoDescription")
     ),
@@ -273,7 +365,11 @@
     </div>
 
     <template v-else>
-      <article class="photo-layout" :class="{ 'photo-layout--upright': isUpright }">
+      <article
+        class="photo-layout"
+        :class="{ 'photo-layout--upright': isUpright }"
+        :style="imageRatio ? { '--photo-frame-ratio': `${imageRatio}` } : undefined"
+      >
         <figure class="photo-figure">
           <div
             v-if="activeStill?.image"
@@ -288,52 +384,73 @@
               type="button"
               class="photo-frame-open"
               data-cursor="photo"
-              :aria-label="t('photo.openViewerLabel', { title: activeStill.isPrimary ? photo.title : activeStill.label })"
+              :aria-label="t('photo.openViewerLabel', { title: activeStill.isPrimary ? displayTitle : activeStill.label })"
               @click="openViewer('still')"
             >
             <MotionPhotoPlayer
-              v-if="photo.hasMotion && activeStillIsPrimary && photo.image"
+              v-if="photo.hasMotion && activeStillIsPrimary && photo.image && !showWatermark"
               :final-image="photo.image"
               :motion-frames="photo.motionFrames"
-              :alt="photo.image.alt || photo.title"
+              :alt="photo.image.alt || displayTitle"
               :autoplay="false"
               :play-on-hover="true"
               :show-overlay-controls="false"
               loading="eager"
             />
-            <PhotoAsset
+            <PhotoImage
               v-else
-              :src="activeStill.image?.url"
-              :srcset="activeStill.image?.srcset"
-              sizes="(min-width: 77.5rem) 70rem, 92vw"
-              :fallback-src="activeStill.image?.fallbackUrl"
-              :alt="activeStill.image?.alt || activeStill.label || photo.title"
-              :aspect-ratio="activeStill.image?.width && activeStill.image?.height ? `${activeStill.image.width} / ${activeStill.image.height}` : null"
-              fit="contain"
-              loading="eager"
+              :image="activeImage"
+              :alt="activeImage?.alt || activeStill.label || displayTitle"
+              :sizes="MAIN_SIZES"
+              :priority="3"
               fetchpriority="high"
             />
             </button>
           </div>
 
-          <figcaption class="photo-actions">
-            <span v-if="!activeStillIsPrimary && activeStill" class="photo-actions-label">
-              {{ t("photos.frameCaption", { number: frameNumber(selectedStillIndex + 1), title: activeStill.label }) }}
-            </span>
-            <button type="button" class="photo-action" @click="openViewer('still')">{{ t("photo.openViewer") }}</button>
+          <figcaption class="photo-tools">
+            <p v-if="activeStill && activeStill.role !== 'primary' && activeStill.role !== 'crop'" class="photo-tools-note">
+              {{ frameCaption(frameNumber(selectedStillIndex + 1), activeStill.label) }}
+            </p>
+
+            <dl v-if="cropChoices.length > 1 || activeStill?.imageWatermarked" class="photo-facts photo-versions" :aria-label="t('photo.versionsLabel')">
+              <div v-if="cropChoices.length > 1" class="photo-fact">
+                <dt>{{ t("photo.cropLabel") }}</dt>
+                <dd class="photo-choices">
+                  <button
+                    v-for="choice in cropChoices"
+                    :key="choice.index"
+                    type="button"
+                    class="photo-choice"
+                    :aria-pressed="choice.index === selectedStillIndex"
+                    @pointerenter="warm(versionOf(stillGallery[choice.index], showWatermark))"
+                    @focus="warm(versionOf(stillGallery[choice.index], showWatermark))"
+                    @click="selectStill(choice.index)"
+                  >{{ choice.label }}</button>
+                </dd>
+              </div>
+              <div v-if="activeStill?.imageWatermarked" class="photo-fact">
+                <dt>{{ t("photo.watermark") }}</dt>
+                <dd class="photo-choices">
+                  <button type="button" class="photo-choice" :aria-pressed="!showWatermark" @pointerenter="warm(versionOf(activeStill, false))" @focus="warm(versionOf(activeStill, false))" @click="showWatermark = false">{{ t("photo.watermarkOff") }}</button>
+                  <button type="button" class="photo-choice" :aria-pressed="showWatermark" @pointerenter="warm(versionOf(activeStill, true))" @focus="warm(versionOf(activeStill, true))" @click="showWatermark = true">{{ t("photo.watermarkOn") }}</button>
+                </dd>
+              </div>
+              <div v-if="activeStill?.imageWatermarked && activeImage?.downloadUrl" class="photo-fact">
+                <dt>{{ t("photo.fileLabel") }}</dt>
+                <dd class="photo-choices">
+                  <!-- The usage-terms step is switched off for now; set require-terms to bring it back. -->
+                  <PhotoDownload :image="activeImage" :require-terms="false">{{ t("photo.download") }}</PhotoDownload>
+                </dd>
+              </div>
+            </dl>
+
             <button
               v-if="photo.hasMotion"
               type="button"
               class="photo-action"
               @click="openViewer('motion')"
             >{{ t("photo.playMoment") }}</button>
-            <a
-              v-if="activeStill?.image?.url"
-              :href="activeStill.image.url"
-              target="_blank"
-              rel="noreferrer"
-              class="photo-action"
-            >{{ t("photo.fullSize") }}</a>
           </figcaption>
 
           <p v-if="activeStill && !activeStillIsPrimary && activeStill.description" class="photo-shot-note">
@@ -346,7 +463,7 @@
           data-directus-collection="photos"
           :data-directus-item="photo.id"
         >
-          <h1 class="page-title photo-title" data-directus-field="title">{{ photo.title }}</h1>
+          <h1 class="page-title photo-title" data-directus-field="title">{{ displayTitle }}</h1>
 
           <div v-if="photo.description" class="prose photo-description" data-directus-field="description">
             <p>{{ photo.description }}</p>
@@ -390,41 +507,41 @@
           <nav v-if="setContext && (prevInSet || nextInSet)" class="photo-prev-next" :aria-label="t('photo.setNavLabel')">
             <NuxtLink
               v-if="prevInSet"
-              :to="`/photos/${prevInSet.slug}?from=${fromSet}`"
+              :to="`/photos/${prevInSet.id}?from=${fromSet}`"
               class="photo-step"
               rel="prev"
             >
               <span class="label">{{ t("photo.previous") }}</span>
-              <span class="photo-step-title">{{ prevInSet.title }}</span>
+              <span class="photo-step-title">{{ stepTitle(prevInSet, -1) }}</span>
             </NuxtLink>
             <span v-else />
             <NuxtLink
               v-if="nextInSet"
-              :to="`/photos/${nextInSet.slug}?from=${fromSet}`"
+              :to="`/photos/${nextInSet.id}?from=${fromSet}`"
               class="photo-step photo-step--next"
               rel="next"
             >
               <span class="label">{{ t("photo.next") }}</span>
-              <span class="photo-step-title">{{ nextInSet.title }}</span>
+              <span class="photo-step-title">{{ stepTitle(nextInSet, 1) }}</span>
             </NuxtLink>
           </nav>
         </div>
       </article>
 
-      <section v-if="stillGallery.length > 1" class="photo-strip-section" aria-labelledby="shots-title">
+      <section v-if="photo.shots?.length && filmstrip.length > 1" class="photo-strip-section" aria-labelledby="shots-title">
         <div class="section-head">
           <h2 id="shots-title" class="photo-strip-title">{{ t("photo.sameMoment") }}</h2>
-          <p class="section-meta">{{ t("photo.sameMomentMeta", stillGallery.length) }}</p>
+          <p class="section-meta">{{ t("photo.sameMomentMeta", filmstrip.length) }}</p>
         </div>
         <ol class="filmstrip">
-          <li v-for="(still, index) in stillGallery" :key="still.key">
+          <li v-for="(still, position) in filmstrip" :key="still.key">
             <button
               type="button"
               class="filmstrip-frame"
               data-cursor="photo"
-              :class="{ 'is-active': index === selectedStillIndex }"
-              :aria-pressed="index === selectedStillIndex"
-              @click="selectStill(index)"
+              :class="{ 'is-active': still.index === selectedStillIndex }"
+              :aria-pressed="still.index === selectedStillIndex"
+              @click="selectStill(still.index)"
             >
               <PhotoAsset
                 :src="still.image?.previewUrl || still.image?.url"
@@ -434,7 +551,7 @@
                 :alt="still.image?.alt || still.label || ''"
                 aspect-ratio="1 / 1"
               />
-              <span class="caption">{{ t("photos.frameCaption", { number: frameNumber(index + 1), title: still.label }) }}</span>
+              <span class="caption">{{ frameCaption(frameNumber(position + 1), still.label) }}</span>
             </button>
           </li>
         </ol>
@@ -493,6 +610,7 @@
       <ClientOnly>
         <PhotoViewerModal
           v-model:open="viewerOpen"
+          v-model:watermark="showWatermark"
           :gallery="viewerGallery"
           :initial-index="viewerInitialIndex"
           :initial-mode="viewerMode"
@@ -595,20 +713,60 @@
     background: transparent;
   }
 
-  .photo-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0 1.25rem;
+  /* ── Under the photo: which version you're looking at, and the file ── */
+  .photo-tools {
+    display: grid;
+    justify-items: start;
+    gap: 0.5rem;
+    padding-top: 0.75rem;
     font-family: var(--font-mono);
     font-size: 0.8125rem;
     color: var(--color-faint);
   }
 
-  .photo-actions-label {
-    flex: 1 1 100%;
-    padding-top: 0.5rem;
-    color: var(--color-faint);
+  .photo-tools-note {
+    margin: 0;
+  }
+
+  /* Shares the facts list's look; the extra class names keep it out of that list's desktop column. */
+  .photo-layout .photo-figure .photo-tools .photo-versions {
+    grid-column: auto;
+    width: min(100%, 26rem);
+  }
+
+  .photo-versions .photo-fact {
+    align-items: center;
+    padding: 0;
+  }
+
+  .photo-choices {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 1.25rem;
+  }
+
+  .photo-choice {
+    min-height: 2.75rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-muted);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .photo-choice:hover {
+    color: var(--color-paper);
+  }
+
+  /* The version on screen: paper text on a marker underline. */
+  .photo-choice[aria-pressed="true"] {
+    color: var(--color-paper);
+    text-decoration: underline;
+    text-decoration-color: var(--color-marker);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.3em;
   }
 
   .photo-action,
@@ -723,8 +881,9 @@
   }
 
   @media (min-width: 64rem) {
+    /* The photo column is as wide as the frame can get at full height; the text takes the rest. */
     .photo-layout--upright {
-      grid-template-columns: auto minmax(18rem, 1fr);
+      grid-template-columns: min(60%, calc(min(86dvh, 64rem) * var(--photo-frame-ratio, 0.8))) minmax(18rem, 1fr);
       align-items: start;
     }
 

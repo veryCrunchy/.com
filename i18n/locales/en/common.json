@@ -14,7 +14,6 @@
     "switchTo": "Switch to {language}"
   },
   "colophon": {
-    "text": "colophon — set in Bricolage Grotesque and IBM Plex Mono. Built with Nuxt, Directus and GSAP;",
     "source": "source on GitHub"
   },
   "error": {

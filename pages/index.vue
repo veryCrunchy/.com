@@ -11,6 +11,7 @@
 
   const { t } = useI18n();
   const { formatDate } = useLocaleDate();
+  const frameCaption = useFrameCaption();
 
   useSeoMeta({
     title: () => t("home.seoTitle", { name: site.value.siteName }),
@@ -87,7 +88,7 @@
 
       <NuxtLink
         v-if="heroPhoto?.image"
-        :to="`/photos/${heroPhoto.slug}`"
+        :to="`/photos/${heroPhoto.id}`"
         class="hero-photo"
         data-cursor="photo"
       >
@@ -103,7 +104,7 @@
           fetchpriority="high"
         />
         <span class="caption">
-          {{ t("home.frameCaption", { number: "01", title: heroPhoto.title }) }}.
+          {{ frameCaption("01", heroPhoto.title) }}.
           <template v-if="city(heroPhoto)">{{ city(heroPhoto) }}, </template>{{ formatDay(heroPhoto.takenAt) }}.
         </span>
       </NuxtLink>
@@ -160,7 +161,7 @@
         <NuxtLink
           v-for="(photo, index) in roll"
           :key="photo.id"
-          :to="`/photos/${photo.slug}`"
+          :to="`/photos/${photo.id}`"
           class="roll-frame"
           data-cursor="photo"
         >
@@ -174,7 +175,7 @@
             :alt="photo.image.alt || photo.title"
             aspect-ratio="4 / 5"
           />
-          <span class="caption">{{ t("home.frameCaption", { number: frameNumber(index + 2), title: photo.title }) }}</span>
+          <span class="caption">{{ frameCaption(frameNumber(index + 2), photo.title) }}</span>
         </NuxtLink>
       </div>
     </section>

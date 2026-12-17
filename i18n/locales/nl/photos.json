@@ -1,6 +1,5 @@
 {
   "photos": {
-    "lede": "Foto's van shoots en evenementen waar ik aan heb gewerkt, nieuwste eerst.",
     "loadingArchive": "het archief laden…",
     "loadingSets": "sets laden…",
     "loading": "laden…",
@@ -21,6 +20,7 @@
     "undated": "zonder datum",
     "allPhotos": "alle foto's",
     "frameCaption": "fr. {number} — {title}",
+    "frameOnly": "fr. {number}",
     "seriesSet": "set · {count}",
     "seriesTimeline": "tijdlijn · {count}",
     "seriesTitle": {
@@ -30,13 +30,13 @@
     },
     "andMore": "{places} en meer",
     "openInViewer": "{title} openen in de viewer",
-    "playMotion": "beweging afspelen, {count} fr."
+    "playMotion": "beweging afspelen, {count} fr.",
+    "imageRetry": "opnieuw proberen",
+    "imageSlow": "deze foto laadt nog…"
   },
   "byDay": {
     "seoTitle": "Foto's per dag",
-    "seoDescription": "Het fotoarchief op volgorde van tijd.",
     "title": "per dag",
-    "lede": "Dezelfde foto's in de volgorde waarin ik ze nam, één strook per dag, zodat je ziet hoe een wandeling echt ging.",
     "summary": "{photos} over {days}, oudste eerst"
   },
   "photo": {
@@ -44,15 +44,12 @@
     "loadFailed": "Kon deze foto niet laden",
     "fallbackTitle": "Foto",
     "seoSection": "Foto's",
-    "seoDescription": "Fotoarchief van veryCrunchy.",
     "navLabel": "Fotonavigatie",
     "position": "{current} van {total}",
     "loadingSet": "de set laden…",
     "loading": "de foto laden…",
     "openViewerLabel": "viewer openen: {title}",
-    "openViewer": "viewer openen",
     "playMoment": "het moment afspelen",
-    "fullSize": "volledige grootte",
     "mainFrame": "Hoofdfoto",
     "shot": "Opname {number}",
     "posted": "{date} (geplaatst)",
@@ -84,14 +81,23 @@
     "playFromFrame": "het moment afspelen vanaf foto {number}",
     "partOf": "onderdeel van",
     "kindSet": "set",
-    "kindTimeline": "tijdlijn"
+    "kindTimeline": "tijdlijn",
+    "crop": "{aspect}",
+    "frameTitle": "fr. {number}",
+    "watermark": "watermerk",
+    "download": "downloaden",
+    "cropOriginal": "origineel",
+    "cropLabel": "uitsnede",
+    "watermarkOn": "aan",
+    "watermarkOff": "uit",
+    "fileLabel": "bestand",
+    "versionsLabel": "Versies van deze foto"
   },
   "set": {
     "notFound": "Set niet gevonden",
     "loadFailed": "Kon de set niet laden",
     "fallbackTitle": "Set",
     "seoSection": "Sets",
-    "seoDescription": "Een fotoset van veryCrunchy.",
     "crumbPhotos": "foto's",
     "crumbSets": "sets",
     "empty": "nog niks op dit rolletje.",
@@ -101,9 +107,7 @@
   },
   "timelines": {
     "seoTitle": "Tijdlijnen",
-    "seoDescription": "Fototijdlijnen met het verhaal ertussen.",
     "title": "tijdlijnen",
-    "lede": "Foto's in de volgorde waarin het gebeurde, met het verhaal ertussen geschreven. Meer alsof je een sessie leest dan erdoorheen bladert.",
     "loadFailed": "Kon de tijdlijnen niet laden",
     "empty": "Hier staat nog niks. Alles wat ik tot nu toe heb geschoten staat in {link}.",
     "archiveLink": "het fotoarchief"
@@ -112,7 +116,6 @@
     "notFound": "Tijdlijn niet gevonden",
     "loadFailed": "Kon de tijdlijn niet laden",
     "fallbackTitle": "Tijdlijn",
-    "seoDescription": "Een fototijdlijn met het verhaal erbij.",
     "crumb": "tijdlijnen",
     "step": "stap {number}",
     "empty": "nog niks in dit verhaal.",
@@ -130,7 +133,9 @@
     "prevLabel": "vorige foto",
     "nextLabel": "volgende foto",
     "close": "sluiten",
-    "frame": "foto {number}"
+    "frame": "foto {number}",
+    "watermark": "watermerk",
+    "details": "details"
   },
   "motion": {
     "status": "moment · {n} foto vóór de opname | moment · {n} foto's vóór de opname",
@@ -141,5 +146,9 @@
     "viewButton": "Bekijken",
     "page": "pagina",
     "shotCount": "{n} opname | {n} opnames"
+  },
+  "download": {
+    "confirm": "downloaden",
+    "cancel": "annuleren"
   }
 }

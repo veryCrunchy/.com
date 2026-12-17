@@ -20,6 +20,9 @@
     "photos:setup-shots": "node scripts/setup-photo-shots.mjs",
     "photos:setup-taxonomies": "node scripts/setup-photo-taxonomies.mjs",
     "photos:setup-timelines": "node scripts/setup-timelines.mjs",
+    "photos:setup-variants": "node scripts/setup-photo-variants.mjs",
+    "content:setup-translations": "node scripts/setup-translations.mjs",
+    "content:setup-texts": "node scripts/setup-site-texts.mjs",
     "photos:prepare": "node scripts/photo-ingest.mjs prepare",
     "photos:validate": "node scripts/photo-ingest.mjs validate",
     "photos:upload": "node scripts/photo-ingest.mjs upload"
