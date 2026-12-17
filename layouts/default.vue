@@ -11,169 +11,257 @@
   function isActive(path: string) {
     return route.path === path || route.path.startsWith(`${path}/`);
   }
+
+  const { t, locale } = useI18n();
+  useHead({ htmlAttrs: { lang: locale } });
+
+  // Admin tools keep the system cursor; everywhere else gets the spring cursor.
+  const showSiteCursor = computed(() => !route.path.startsWith("/studio") && route.path !== "/photos/upload");
 </script>
 
 <template>
-  <div class="min-h-dvh">
-    <nav class="site-nav">
-      <div
-        class="site-nav-inner"
-        data-directus-collection="site_settings"
-        data-directus-item="1"
-      >
-        <NuxtLink to="/" class="site-nav-logo">
-          <span class="logo-mark">vc</span>
-          <span class="logo-label" data-directus-field="site_name">{{ site.siteName }}</span>
-        </NuxtLink>
-        <div class="site-nav-links">
-          <NuxtLink to="/" class="nav-link" :class="{ 'is-active': route.path === '/' }">
-            Home
-          </NuxtLink>
-          <NuxtLink to="/blog" class="nav-link" :class="{ 'is-active': isActive('/blog') }">
-            <span data-directus-field="posts_label">{{ site.postsLabel }}</span>
-          </NuxtLink>
+  <div class="site">
+    <a href="#content" class="skip-link">{{ t("skipToContent") }}</a>
+    <SiteCursor v-if="showSiteCursor" />
+
+    <header
+      class="site-header"
+      data-directus-collection="site_settings"
+      data-directus-item="1"
+    >
+      <div class="site-header-inner">
+        <NuxtLink to="/" class="site-name"><SiteMonogram /><span data-directus-field="site_name">{{ site.siteName }}</span></NuxtLink>
+        <nav :aria-label="t('nav.label')" class="site-nav">
+          <NuxtLink to="/#work" class="site-nav-link site-nav-link--anchor">{{ t("nav.work") }}</NuxtLink>
           <NuxtLink
             to="/photos"
-            class="nav-link"
+            class="site-nav-link"
             :class="{ 'is-active': isActive('/photos') || isActive('/photosets') || isActive('/timelines') }"
           >
-            <span data-directus-field="photos_label">{{ site.photosLabel }}</span>
+            {{ t("nav.photos") }}
           </NuxtLink>
-          <a
-            :href="site.githubUrl"
-            target="_blank"
-            rel="noopener"
-            class="nav-link"
-          >
-            GitHub
-          </a>
+          <NuxtLink to="/blog" class="site-nav-link" :class="{ 'is-active': isActive('/blog') }">
+            {{ t("nav.blog") }}
+          </NuxtLink>
+          <NuxtLink to="/#about" class="site-nav-link site-nav-link--anchor">{{ t("nav.about") }}</NuxtLink>
+          <NuxtLink to="/contact" class="site-nav-link" :class="{ 'is-active': isActive('/contact') }">{{ t("nav.contact") }}</NuxtLink>
           <a
             :href="site.navCtaUrl || site.supportUrl"
             target="_blank"
             rel="noopener"
-            class="nav-cta"
-            data-directus-field="nav_cta_label"
-          >
-            {{ site.navCtaLabel }}
-          </a>
-        </div>
+            class="site-nav-link site-nav-support"
+          >{{ t("nav.support") }}</a>
+        </nav>
+        <LanguagePicker class="site-language" />
       </div>
-    </nav>
-    <slot />
+    </header>
+
+    <div id="content">
+      <slot />
+    </div>
+
+    <footer class="colophon">
+      <p class="colophon-text">
+        {{ t("colophon.text") }}
+        <a href="https://github.com/verycrunchy/.com" target="_blank" rel="noopener">{{ t("colophon.source") }}</a>.
+        © {{ new Date().getFullYear() }} {{ site.siteName }}.
+      </p>
+      <p class="colophon-links">
+        <a :href="site.githubUrl" target="_blank" rel="noopener">github</a>
+        <a href="https://github.com/Obiente" target="_blank" rel="noopener">obiente</a>
+        <a :href="site.supportUrl" target="_blank" rel="noopener">ko-fi</a>
+      </p>
+    </footer>
   </div>
 </template>
 
-<style>
-  .site-nav {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    z-index: 40;
-    border-bottom: 1px solid rgba(113, 113, 122, 0.2);
-    background: rgba(9, 11, 15, 0.8);
-    backdrop-filter: blur(16px) saturate(140%);
-    -webkit-backdrop-filter: blur(16px) saturate(140%);
+<style scoped>
+  .site {
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    background: var(--color-ink);
   }
 
-  .site-nav-inner {
-    max-width: 72rem;
+  #content {
+    flex: 1 0 auto;
+  }
+
+  .skip-link {
+    position: absolute;
+    left: 1rem;
+    top: -4rem;
+    z-index: 60;
+    padding: 0.6rem 0.9rem;
+    background: var(--color-marker);
+    color: var(--color-ink);
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+  }
+
+  .skip-link:focus {
+    top: 0.75rem;
+  }
+
+  /* Sticky rather than fixed: it stays in the flow, so content starts below it at any height
+     (the nav wraps to a second line on phones). */
+  .site-header {
+    position: relative;
+    z-index: 40;
+    background: var(--color-ink);
+    border-bottom: 1px solid var(--color-rule);
+  }
+
+  .site-header-inner {
+    max-width: 77.5rem;
     margin: 0 auto;
-    padding: 0 1.25rem;
-    height: 3.25rem;
+    padding: 0 clamp(1.25rem, 4vw, 3.5rem);
+    min-height: 3.5rem;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 1.5rem;
+    gap: 0 2rem;
   }
 
-  @media (min-width: 640px) {
-    .site-nav-inner { padding: 0 2rem; }
-  }
-
-  .site-nav-logo {
-    display: flex;
+  .site-name {
+    display: inline-flex;
     align-items: center;
     gap: 0.55rem;
-    text-decoration: none;
-    flex-shrink: 0;
+    font-family: var(--font-display);
+    font-weight: 800;
+    font-size: 1.3rem;
+    letter-spacing: -0.03em;
+    color: var(--color-paper);
+    padding: 0.5rem 0;
   }
 
-  .logo-mark {
-    font-size: 0.7rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: #94a3b8;
-    border: 1px solid rgba(148, 163, 184, 0.28);
-    border-radius: 4px;
-    padding: 0.18rem 0.42rem;
-    line-height: 1;
+  .site-name :deep(.monogram) {
+    width: 1.35rem;
+    height: 1.35rem;
+    flex: none;
   }
 
-  .logo-label {
-    font-size: 0.82rem;
-    font-weight: 500;
-    color: #94a3b8;
-    letter-spacing: -0.01em;
+  /* Desktop: name, nav, picker on one row. Phones: name and picker share the first row,
+     the nav takes the full second row. */
+  .site-language {
+    order: 3;
   }
 
-  @media (max-width: 400px) {
-    .logo-label { display: none; }
+  @media (max-width: 47.99rem) {
+    .site-language {
+      order: 1;
+      margin-left: auto;
+    }
+
+    .site-nav {
+      order: 2;
+      flex-basis: 100%;
+    }
   }
 
-  .site-nav-links {
+  @media (min-width: 48rem) {
+    .site-header {
+      position: sticky;
+      top: 0;
+    }
+
+    .site-nav {
+      margin-left: auto;
+    }
+  }
+
+  .site-nav {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-    -webkit-overflow-scrolling: touch;
-    flex-shrink: 1;
-    min-width: 0;
+    gap: 0 1.35rem;
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
   }
 
-  .site-nav-links::-webkit-scrollbar {
-    display: none;
+  .site-nav-link {
+    color: var(--color-muted);
+    padding: 0.7rem 0;
   }
 
-  .nav-link {
-    font-size: 0.8rem;
-    font-weight: 400;
-    color: #52525b;
-    padding: 0.35rem 0.65rem;
-    border-radius: 5px;
-    text-decoration: none;
-    transition: color 0.15s;
-    white-space: nowrap;
-    flex-shrink: 0;
+  .site-nav-link:hover,
+  .site-nav-link.is-active {
+    color: var(--color-paper);
   }
 
-  .nav-link:hover {
-    color: #a1a1aa;
+  .site-nav-support,
+  .site-nav-support:hover {
+    color: var(--color-ink);
+    /* Full-height hit area, shorter lime fill. */
+    background: linear-gradient(
+      to bottom,
+      transparent 0.4rem,
+      var(--color-marker) 0.4rem,
+      var(--color-marker) calc(100% - 0.4rem),
+      transparent calc(100% - 0.4rem)
+    );
+    padding: 0.7rem 0.55rem;
   }
 
-  .nav-link.is-active {
-    color: #d4d4d8;
+  /* Keep the fixed header to one line on phones; the in-page anchors are a scroll away. */
+  @media (max-width: 30rem) {
+    .site-nav-link--anchor {
+      display: none;
+    }
   }
 
-  .nav-cta {
-    font-size: 0.78rem;
-    font-weight: 500;
-    color: #6b7280;
-    border: 1px solid rgba(113, 113, 122, 0.3);
-    border-radius: 5px;
-    padding: 0.28rem 0.7rem;
-    text-decoration: none;
-    margin-left: 0.5rem;
-    flex-shrink: 0;
-    white-space: nowrap;
-    transition: color 0.15s, border-color 0.15s;
+  .colophon {
+    max-width: 77.5rem;
+    width: 100%;
+    margin: 0 auto;
+    box-sizing: border-box;
+    padding: 1.5rem clamp(1.25rem, 4vw, 3.5rem) 2.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 1rem 3rem;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.7;
+    color: var(--color-faint);
   }
 
-  .nav-cta:hover {
-    color: #d4d4d8;
-    border-color: rgba(148, 163, 184, 0.45);
+  .colophon::before {
+    content: "";
+    flex: 1 0 100%;
+    border-top: 1px solid var(--color-rule);
+    margin-bottom: 0.5rem;
+  }
+
+  .colophon-text {
+    margin: 0;
+    flex: 1 1 26rem;
+    max-width: 70ch;
+  }
+
+  .colophon-links {
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1.25rem;
+  }
+
+  /* Full-height tap targets for thumbs; the text itself stays small. */
+  .colophon-links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+  }
+
+  .colophon a {
+    color: var(--color-muted);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  .colophon a:hover {
+    color: var(--color-paper);
   }
 </style>

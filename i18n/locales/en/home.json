@@ -1,0 +1,27 @@
+{
+  "home": {
+    "seoTitle": "{name} — fullstack developer and photographer",
+    "frameCaption": "fr. {number} — {title}",
+    "intro": "I'm 18, from the Netherlands, and self-taught. I build web apps, tools, and {exist}. I recently got a camera, and now I have a reason to go outside.",
+    "introMarked": "things I want to exist",
+    "lede": "I care more about shipping something real than getting the architecture perfect on the first pass, so most of it happens in public {github}. I run {obiente}.",
+    "ledeAvailable": "I care more about shipping something real than getting the architecture perfect on the first pass, so most of it happens in public {github}. I run {obiente}, and I'm open to freelance work.",
+    "onGithub": "on GitHub",
+    "workTitle": "stuff I made",
+    "obiente": "Cloud and Uppe. are part of {obiente}, where I'm founder & CEO. It's software that's actually free to use: AGPL-3.0, self-hostable, not a startup, not trying to exit.",
+    "selectedFrames": "selected frames",
+    "latestRoll": "latest roll",
+    "handpicked": "handpicked, {count} frames",
+    "allPhotos": "all photos",
+    "aboutQuote": "No degree, {marked}",
+    "aboutQuoteMarked": "no bootcamp.",
+    "about1": "Just years of reading docs, breaking things, and figuring out how they work. I stopped going to school and spent that time at my computer teaching myself to code. No plan, just curiosity and a lot of time.",
+    "about2": "The camera came later and kind of changed things. I make music too. This site is where all of that meets.",
+    "about3": "Day to day that's TypeScript, Vue and Nuxt, Node, Go, Tailwind, GSAP, Docker, Postgres and Redis. My own photos are shot on a Fujifilm X-T5 with the XF 16-80mm and edited in DxO PhotoLab. The camera matters less than where you point it.",
+    "writingTitle": "writing",
+    "noPosts": "nothing published yet.",
+    "support": "Everything I build is free and open source, with no ads. If any of it helped you, {coffee} or {sponsor}.",
+    "coffee": "buy me a coffee",
+    "sponsor": "sponsor me on GitHub"
+  }
+}

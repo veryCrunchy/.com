@@ -1,5 +1,5 @@
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, ref, watch } from "vue";
+  import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
   import type { CmsAsset, CmsMotionFrame } from "~/types/directus";
 
@@ -38,9 +38,16 @@
     (event: "update:open", value: boolean): void;
   }>();
 
+  const { t } = useI18n();
+
   const currentIndex = ref(0);
   const mode = ref<"still" | "motion">("still");
   const canUseDom = import.meta.client;
+
+  const dialogEl = ref<HTMLElement | null>(null);
+  const closeButton = ref<HTMLButtonElement | null>(null);
+  let opener: HTMLElement | null = null;
+  let wasOpen = false;
 
   const effectiveGallery = computed<ViewerItem[]>(() => {
     if (props.gallery && props.gallery.length > 0) {
@@ -62,6 +69,12 @@
   const hasNext = computed(() => currentIndex.value < effectiveGallery.value.length - 1);
 
   const hasMotion = computed(() => (currentItem.value?.motionFrames || []).some((frame) => frame.image));
+
+  const dialogLabel = computed(() =>
+    currentItem.value?.label ? t("viewer.labelWithTitle", { title: currentItem.value.label }) : t("viewer.label")
+  );
+
+  const frameNumber = (value: number) => String(value).padStart(2, "0");
 
   const imageRatio = computed(() => {
     const img = currentItem.value?.image;
@@ -99,9 +112,50 @@
     }
   }
 
+  const FOCUSABLE = [
+    "a[href]",
+    "button:not([disabled])",
+    "input:not([disabled])",
+    "select:not([disabled])",
+    "textarea:not([disabled])",
+    "[tabindex]:not([tabindex='-1'])",
+  ].join(",");
+
+  /** Keeps Tab and Shift+Tab cycling inside the dialog. */
+  function trapTab(event: KeyboardEvent) {
+    const root = dialogEl.value;
+    if (!root) return;
+
+    const focusables = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+      (element) => element.offsetParent !== null || element === document.activeElement
+    );
+
+    if (!focusables.length) {
+      event.preventDefault();
+      root.focus();
+      return;
+    }
+
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    const active = document.activeElement as HTMLElement | null;
+    const outside = !active || !root.contains(active);
+
+    if (event.shiftKey && (outside || active === first || active === root)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (outside || active === last)) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
   function onKeydown(event: KeyboardEvent) {
     if (event.key === "Escape") {
+      event.preventDefault();
       closeViewer();
+    } else if (event.key === "Tab") {
+      trapTab(event);
     } else if (event.key === "ArrowLeft" && hasPrev.value) {
       goTo(currentIndex.value - 1);
     } else if (event.key === "ArrowRight" && hasNext.value) {
@@ -124,6 +178,15 @@
     window.removeEventListener("keydown", onKeydown);
   }
 
+  function restoreFocus() {
+    const target = opener;
+    opener = null;
+
+    if (target && target.isConnected && typeof target.focus === "function") {
+      target.focus({ preventScroll: true });
+    }
+  }
+
   watch(
     () => props.open,
     (isOpen) => {
@@ -131,92 +194,121 @@
         currentIndex.value = props.initialIndex ?? 0;
         const itemHasMotion = (effectiveGallery.value[currentIndex.value]?.motionFrames || []).some((f) => f.image);
         mode.value = props.initialMode === "motion" && itemHasMotion ? "motion" : "still";
+
+        if (canUseDom) {
+          opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+          nextTick(() => {
+            (closeButton.value || dialogEl.value)?.focus();
+          });
+        }
       }
 
       syncViewerSideEffects(isOpen);
+
+      if (!isOpen && wasOpen && canUseDom) {
+        nextTick(restoreFocus);
+      }
+
+      wasOpen = isOpen;
     },
     { immediate: true }
   );
 
   onBeforeUnmount(() => {
     syncViewerSideEffects(false);
+
+    if (wasOpen) {
+      restoreFocus();
+    }
   });
 </script>
 
 <template>
   <Teleport to="body">
     <Transition name="photo-viewer-fade">
-      <div v-if="open" class="photo-viewer" @click.self="closeViewer">
-        <div class="photo-viewer-shell">
-          <div class="photo-viewer-topbar">
-            <div>
-              <span class="photo-viewer-kicker">{{ hasMultiple ? `${currentIndex + 1} / ${effectiveGallery.length}` : "Viewer" }}</span>
-              <h2 v-if="currentItem?.label">{{ currentItem.label }}</h2>
-            </div>
-            <div class="photo-viewer-actions">
+      <div
+        v-if="open"
+        ref="dialogEl"
+        class="photo-viewer"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="dialogLabel"
+        tabindex="-1"
+      >
+        <div class="photo-viewer-bar">
+          <h2 class="photo-viewer-caption">
+            <span v-if="hasMultiple" class="photo-viewer-count">{{ t("viewer.count", { current: frameNumber(currentIndex + 1), total: frameNumber(effectiveGallery.length) }) }}</span>
+            <span v-if="hasMultiple && currentItem?.label" aria-hidden="true"> — </span>
+            <span v-if="currentItem?.label">{{ currentItem.label }}</span>
+          </h2>
+
+          <div class="photo-viewer-controls">
+            <template v-if="hasMotion">
               <button
-                v-if="hasMotion"
                 type="button"
-                class="photo-viewer-action"
-                :class="{ 'is-active': mode === 'still' }"
+                class="photo-viewer-control"
+                :aria-pressed="mode === 'still'"
                 @click="mode = 'still'"
-              >
-                Still
-              </button>
+              >{{ t("viewer.still") }}</button>
               <button
-                v-if="hasMotion"
                 type="button"
-                class="photo-viewer-action"
-                :class="{ 'is-active': mode === 'motion' }"
+                class="photo-viewer-control"
+                :aria-pressed="mode === 'motion'"
                 @click="mode = 'motion'"
-              >
-                Motion
-              </button>
-              <button type="button" class="photo-viewer-close" @click="closeViewer">Close</button>
-            </div>
-          </div>
-
-          <div class="photo-viewer-stage-wrap">
-            <div class="photo-viewer-stage">
-              <div class="photo-viewer-media" :style="mediaStyle">
-                <MotionPhotoPlayer
-                  v-if="currentItem?.image && mode === 'motion' && hasMotion"
-                  :key="`motion-${currentItem.image.id}`"
-                  :final-image="currentItem.image"
-                  :motion-frames="currentItem.motionFrames || []"
-                  :alt="currentItem.label || ''"
-                  :autoplay="true"
-                  :show-overlay-controls="true"
-                  fit="contain"
-                />
-                <PhotoAsset
-                  v-else-if="currentItem?.image"
-                  :src="currentItem.image.url"
-                  :srcset="currentItem.image.srcset"
-                  sizes="(min-width: 1600px) 1200px, (min-width: 1024px) 85vw, 95vw"
-                  :fallback-src="currentItem.image.fallbackUrl"
-                  :alt="currentItem.image.alt || currentItem.label || ''"
-                  fit="contain"
-                />
-              </div>
-            </div>
-
+              >{{ t("viewer.motion") }}</button>
+            </template>
+            <template v-if="hasMultiple">
+              <button
+                type="button"
+                class="photo-viewer-control"
+                :disabled="!hasPrev"
+                :aria-label="t('viewer.prevLabel')"
+                @click="goTo(currentIndex - 1)"
+              >{{ t("viewer.prev") }}</button>
+              <button
+                type="button"
+                class="photo-viewer-control"
+                :disabled="!hasNext"
+                :aria-label="t('viewer.nextLabel')"
+                @click="goTo(currentIndex + 1)"
+              >{{ t("viewer.next") }}</button>
+            </template>
             <button
-              v-if="hasPrev"
+              ref="closeButton"
               type="button"
-              class="photo-viewer-nav photo-viewer-nav--prev"
-              aria-label="Previous"
-              @click="goTo(currentIndex - 1)"
-            >←</button>
-            <button
-              v-if="hasNext"
-              type="button"
-              class="photo-viewer-nav photo-viewer-nav--next"
-              aria-label="Next"
-              @click="goTo(currentIndex + 1)"
-            >→</button>
+              class="photo-viewer-control"
+              @click="closeViewer"
+            >{{ t("viewer.close") }}</button>
           </div>
+        </div>
 
+        <div class="photo-viewer-stage" @click.self="closeViewer">
+          <div class="photo-viewer-media" :style="mediaStyle">
+            <MotionPhotoPlayer
+              v-if="currentItem?.image && mode === 'motion' && hasMotion"
+              :key="`motion-${currentItem.image.id}`"
+              :final-image="currentItem.image"
+              :motion-frames="currentItem.motionFrames || []"
+              :alt="currentItem.label || ''"
+              :autoplay="true"
+              :show-overlay-controls="true"
+              fit="contain"
+              loading="eager"
+            />
+            <PhotoAsset
+              v-else-if="currentItem?.image"
+              :src="currentItem.image.url"
+              :srcset="currentItem.image.srcset"
+              sizes="(min-width: 1600px) 1200px, (min-width: 1024px) 85vw, 95vw"
+              :fallback-src="currentItem.image.fallbackUrl"
+              :alt="currentItem.image.alt || currentItem.label || ''"
+              fit="contain"
+              loading="eager"
+            />
+          </div>
+        </div>
+
+        <div v-if="currentItem?.description || hasMultiple" class="photo-viewer-foot">
           <p v-if="currentItem?.description" class="photo-viewer-description">{{ currentItem.description }}</p>
 
           <div v-if="hasMultiple" class="photo-viewer-strip">
@@ -226,7 +318,8 @@
               type="button"
               class="photo-viewer-strip-thumb"
               :class="{ 'is-active': i === currentIndex }"
-              :aria-label="item.label || `Frame ${i + 1}`"
+              :aria-label="item.label || t('viewer.frame', { number: i + 1 })"
+              :aria-current="i === currentIndex ? 'true' : undefined"
               @click="goTo(i)"
             >
               <PhotoAsset
@@ -235,7 +328,7 @@
                 sizes="77px"
                 :fallback-src="item.image?.fallbackUrl"
                 :alt="item.image?.alt || item.label || ''"
-                aspect-ratio="3 / 2"
+                aspect-ratio="1 / 1"
               />
             </button>
           </div>
@@ -246,184 +339,157 @@
 </template>
 
 <style scoped>
+  /* Full-bleed ink: the photo on the table, nothing around it but a caption. */
   .photo-viewer {
     position: fixed;
     inset: 0;
     z-index: 200;
     display: grid;
-    place-items: center;
-    padding: 1rem;
-    background: rgba(3, 5, 8, 0.84);
-    backdrop-filter: blur(18px);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    background: var(--color-ink);
+    color: var(--color-paper);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.5;
   }
 
-  .photo-viewer-shell {
-    width: min(100%, 88rem);
-    max-height: calc(100dvh - 2rem);
-    display: grid;
-    gap: 1rem;
-    padding: 1rem;
-    border-radius: 1.6rem;
-    border: 1px solid rgba(148, 163, 184, 0.18);
-    background: rgba(8, 15, 10, 0.94);
-    box-shadow: 0 32px 80px rgba(0, 0, 0, 0.42);
+  .photo-viewer:focus {
+    outline: none;
   }
 
-  .photo-viewer-topbar {
+  .photo-viewer-bar {
     display: flex;
-    align-items: start;
+    align-items: center;
     justify-content: space-between;
-    gap: 1rem;
     flex-wrap: wrap;
+    gap: 0 1.5rem;
+    padding: 0 clamp(1rem, 3vw, 2rem);
+    border-bottom: 1px solid var(--color-rule);
   }
 
-  .photo-viewer-kicker {
-    display: inline-flex;
-    font-size: 0.72rem;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: #86efac;
+  .photo-viewer-caption {
+    margin: 0;
+    padding: 0.75rem 0;
+    font: inherit;
+    color: var(--color-paper);
+    overflow-wrap: anywhere;
   }
 
-  .photo-viewer-topbar h2 {
-    margin-top: 0.45rem;
-    color: #f8fafc;
-    font-family: "Syne", sans-serif;
-    font-size: clamp(1.6rem, 3vw, 2.35rem);
-    line-height: 1;
+  .photo-viewer-count {
+    color: var(--color-faint);
   }
 
-  .photo-viewer-actions {
+  .photo-viewer-controls {
     display: flex;
-    gap: 0.55rem;
     flex-wrap: wrap;
+    gap: 0 1.25rem;
+    margin-left: auto;
   }
 
-  .photo-viewer-action,
-  .photo-viewer-close {
-    min-height: 2.6rem;
-    padding: 0.62rem 0.95rem;
-    border-radius: 999px;
-    border: 1px solid rgba(74, 222, 128, 0.22);
-    background: rgba(34, 197, 94, 0.08);
-    color: #d1fae5;
-    font-size: 0.78rem;
-    font-weight: 600;
+  .photo-viewer-control {
+    min-height: 2.75rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-muted);
+    font: inherit;
     cursor: pointer;
   }
 
-  .photo-viewer-action.is-active {
-    background: #dcfce7;
-    color: #052e16;
+  .photo-viewer-control:hover,
+  .photo-viewer-control[aria-pressed="true"] {
+    color: var(--color-paper);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.25em;
   }
 
-  .photo-viewer-close {
-    border-color: rgba(148, 163, 184, 0.2);
-    background: rgba(15, 23, 42, 0.8);
-    color: #e2e8f0;
+  .photo-viewer-control[aria-pressed="true"] {
+    text-decoration-color: var(--color-marker);
   }
 
-  .photo-viewer-stage-wrap {
-    position: relative;
+  .photo-viewer-control:disabled {
+    color: var(--color-faint);
+    text-decoration: none;
+    cursor: default;
   }
 
   .photo-viewer-stage {
-    min-height: min(68dvh, 48rem);
+    min-height: 0;
     display: grid;
     place-items: center;
-    padding: clamp(0.75rem, 2vw, 1.25rem);
+    padding: clamp(0.75rem, 2.5vw, 2rem);
     overflow: hidden;
-    border-radius: 1.2rem;
-    border: 1px solid rgba(148, 163, 184, 0.12);
-    background: rgba(4, 6, 7, 0.82);
-  }
-
-  .photo-viewer-nav {
-    position: absolute;
-    top: 50%;
-    transform: translateY(-50%);
-    z-index: 2;
-    width: 2.8rem;
-    height: 2.8rem;
-    border-radius: 50%;
-    border: 1px solid rgba(74, 222, 128, 0.22);
-    background: rgba(8, 15, 10, 0.82);
-    color: #86efac;
-    font-size: 1rem;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: background 0.15s, border-color 0.15s;
-    backdrop-filter: blur(6px);
-  }
-
-  .photo-viewer-nav:hover {
-    background: rgba(34, 197, 94, 0.18);
-    border-color: rgba(134, 239, 172, 0.4);
-    color: #d1fae5;
-  }
-
-  .photo-viewer-nav--prev {
-    left: 0.75rem;
-  }
-
-  .photo-viewer-nav--next {
-    right: 0.75rem;
-  }
-
-  .photo-viewer-strip {
-    display: flex;
-    gap: 0.5rem;
-    overflow-x: auto;
-    justify-content: center;
-    padding-block: 0.1rem;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(74, 222, 128, 0.18) transparent;
-  }
-
-  .photo-viewer-strip-thumb {
-    flex: 0 0 auto;
-    width: 4.8rem;
-    height: 3.2rem;
-    border-radius: 0.45rem;
-    border: 2px solid rgba(148, 163, 184, 0.12);
-    overflow: hidden;
-    cursor: pointer;
-    transition: border-color 0.15s, opacity 0.15s;
-    opacity: 0.52;
-  }
-
-  .photo-viewer-strip-thumb:hover {
-    opacity: 0.85;
-    border-color: rgba(74, 222, 128, 0.32);
-  }
-
-  .photo-viewer-strip-thumb.is-active {
-    opacity: 1;
-    border-color: rgba(74, 222, 128, 0.65);
-  }
-
-  .photo-viewer-strip-thumb :deep(.photo-asset) {
-    width: 100%;
-    height: 100%;
   }
 
   .photo-viewer-media {
-    width: min(100%, calc(min(72dvh, 54rem) * var(--photo-viewer-ratio, 1)));
-    max-height: min(72dvh, 54rem);
+    width: min(100%, calc(min(78dvh, 60rem) * var(--photo-viewer-ratio, 1)));
+    max-height: min(78dvh, 60rem);
   }
 
   .photo-viewer-media :deep(.photo-asset),
   .photo-viewer-media :deep(.motion-photo-player) {
     width: 100%;
     height: 100%;
+    background: transparent;
+  }
+
+  .photo-viewer-media :deep(.photo-asset img) {
+    background: transparent;
+  }
+
+  .photo-viewer-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: 0.75rem 2rem;
+    padding: 0.75rem clamp(1rem, 3vw, 2rem) 1rem;
+    border-top: 1px solid var(--color-rule);
   }
 
   .photo-viewer-description {
-    max-width: 60rem;
-    color: #cbd5e1;
-    line-height: 1.7;
+    flex: 1 1 24rem;
+    margin: 0;
+    max-width: 72ch;
+    max-height: 4.5em;
+    overflow-y: auto;
+    font-family: var(--font-display);
+    font-size: 0.95rem;
+    line-height: 1.5;
+    color: var(--color-paper-soft);
+  }
+
+  .photo-viewer-strip {
+    display: flex;
+    gap: 0.4rem;
+    overflow-x: auto;
+    max-width: 100%;
+  }
+
+  .photo-viewer-strip-thumb {
+    flex: 0 0 auto;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border: 1px solid transparent;
+    background: transparent;
+    opacity: 0.5;
+    cursor: pointer;
+  }
+
+  .photo-viewer-strip-thumb:hover {
+    opacity: 0.85;
+  }
+
+  .photo-viewer-strip-thumb.is-active {
+    opacity: 1;
+    border-color: var(--color-paper);
+  }
+
+  .photo-viewer-strip-thumb :deep(.photo-asset) {
+    width: 100%;
+    height: 100%;
   }
 
   .photo-viewer-fade-enter-active,

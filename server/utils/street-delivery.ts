@@ -6,6 +6,7 @@ import {
   createItems,
   deleteItem,
   readItems,
+  readMe,
   rest,
   staticToken,
   updateItem,
@@ -15,6 +16,7 @@ import { createError, getHeader } from "h3";
 import type { H3Event } from "h3";
 
 import { getDirectusClient, normalizePhotoSummary } from "~/server/utils/directus";
+import { assertAllowedImageType } from "~/server/utils/request-limits";
 import type {
   CmsPhotoSummary,
   CmsStreetDeliveryAdminContactPreview,
@@ -247,13 +249,23 @@ function requireStreetDeliveryAdminClient(event: H3Event) {
   return createDirectus<DirectusSchema>(directusUrl).with(rest()).with(staticToken(token));
 }
 
+function getErrorStatusCode(error: unknown) {
+  if (typeof error !== "object" || !error) {
+    return 500;
+  }
+
+  // The Directus SDK rejects with a RequestError that carries the fetch Response.
+  const { response, status, statusCode } = error as {
+    response?: { status?: number };
+    status?: number;
+    statusCode?: number;
+  };
+
+  return Number(response?.status ?? status ?? statusCode ?? 500);
+}
+
 function withDirectusAuthGuard(error: unknown): never {
-  const statusCode =
-    typeof error === "object" && error && "status" in error
-      ? Number((error as { status?: number }).status)
-      : typeof error === "object" && error && "statusCode" in error
-        ? Number((error as { statusCode?: number }).statusCode)
-        : 500;
+  const statusCode = getErrorStatusCode(error);
 
   if (statusCode === 401 || statusCode === 403) {
     throw createError({
@@ -263,6 +275,17 @@ function withDirectusAuthGuard(error: unknown): never {
   }
 
   throw error;
+}
+
+/** Verify the caller's Directus token before doing any expensive work such as reading uploads. */
+export async function assertStreetDeliveryAdminSignedIn(event: H3Event) {
+  const client = requireStreetDeliveryAdminClient(event);
+
+  try {
+    await client.request(readMe({ fields: ["id"] as never }));
+  } catch (error) {
+    withDirectusAuthGuard(error);
+  }
 }
 
 function isOptionalSessionFieldUnavailableError(
@@ -881,6 +904,8 @@ async function uploadStreetDeliverySelfie(
     });
   }
 
+  assertAllowedImageType(selfie.type);
+
   const client = requireStreetDeliveryClient(event);
   const filename = String(selfie.filename || `street-delivery-${code}.jpg`)
     .replace(/[^a-zA-Z0-9._-]+/g, "-")
@@ -1392,6 +1417,8 @@ export async function uploadStreetDeliveryAdminPhotos(
           statusMessage: "Each photo must be 30 MB or smaller.",
         });
       }
+
+      assertAllowedImageType(fileEntry.type);
 
       const filename =
         String(fileEntry.filename || "").replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "")

@@ -25,7 +25,7 @@
       languageLabel: "Language",
       languageOptionEn: "English",
       languageOptionNl: "Nederlands",
-      kicker: "Private Photo Delivery",
+      kicker: "private photo delivery",
       title: "I photographed you recently.",
       intro:
         "Use this short form so I can match the right photos to the right person and send you a private download link once everything is ready.",
@@ -77,7 +77,7 @@
       languageLabel: "Taal",
       languageOptionEn: "English",
       languageOptionNl: "Nederlands",
-      kicker: "Privé fotolevering",
+      kicker: "privé fotolevering",
       title: "Ik heb je onlangs gefotografeerd.",
       intro:
         "Vul dit korte formulier in zodat ik de juiste foto’s aan de juiste persoon kan koppelen en je daarna een privé downloadlink kan sturen zodra alles klaarstaat.",
@@ -127,9 +127,12 @@
     },
   } as const;
 
+  // ?lang= wins; otherwise start in the site-wide language (cookie or browser, resolved on the server).
+  const { locale: siteLocale, setLocale: setSiteLocale } = useI18n();
   const initialLocale = (() => {
     const queryLocale = String(route.query.lang || "").trim().toLowerCase();
-    return queryLocale === "nl" ? "nl" : "en";
+    if (queryLocale === "nl" || queryLocale === "en") return queryLocale;
+    return siteLocale.value === "nl" ? "nl" : "en";
   })();
 
   const locale = ref<StreetLocale>(initialLocale);
@@ -201,7 +204,7 @@
   ]);
 
   const activeMethod = computed(
-    () => contactMethodOptions.value.find((option) => option.value === contactMethod.value) || contactMethodOptions.value[0]
+    () => contactMethodOptions.value.find((option) => option.value === contactMethod.value) || contactMethodOptions.value[0]!
   );
 
   const activeAutocomplete = computed(() => {
@@ -221,8 +224,23 @@
       : `Share your details to receive your photos from ${site.value.siteName}.`
   );
 
+  const LOCALE_STORAGE_KEY = "street-delivery-locale";
+
+  // The <html lang> follows the chosen language on the server render and after every switch.
+  useHead({
+    htmlAttrs: { lang: locale },
+  });
+
+  // Runs before the watcher below exists to see a change, so a saved choice or the browser
+  // language is applied instead of being overwritten by the default.
   onMounted(() => {
-    const saved = window.localStorage.getItem("street-delivery-locale");
+    let saved: string | null = null;
+
+    try {
+      saved = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+    } catch {
+      saved = null;
+    }
 
     if (saved === "en" || saved === "nl") {
       locale.value = saved;
@@ -239,11 +257,17 @@
   });
 
   watch(locale, (value) => {
-    if (import.meta.client) {
-      window.localStorage.setItem("street-delivery-locale", value);
-      document.documentElement.lang = value;
+    if (!import.meta.client) return;
+
+    try {
+      window.localStorage.setItem(LOCALE_STORAGE_KEY, value);
+    } catch {
+      // Storage can be unavailable (private mode); the choice still applies for this visit.
     }
-  }, { immediate: true });
+
+    // Keep the rest of the site in the same language.
+    if (siteLocale.value !== value) setSiteLocale(value);
+  });
 
   function onSelfieSelected(event: Event) {
     const target = event.target as HTMLInputElement | null;
@@ -295,52 +319,58 @@
   useSeoMeta({
     title: () => seoTitle.value,
     description: () => seoDescription.value,
+    robots: "noindex, nofollow",
   });
 </script>
 
-<template>
-  <main class="street-page">
-    <section class="street-shell">
-      <div class="street-copy">
-        <div class="street-topbar">
-          <p class="street-kicker">{{ activeCopy.kicker }}</p>
-          <div class="street-language" :aria-label="activeCopy.languageLabel">
-            <button
-              class="street-language-button"
-              :class="{ 'is-active': locale === 'en' }"
-              type="button"
-              @click="locale = 'en'"
-            >
-              EN
-            </button>
-            <button
-              class="street-language-button"
-              :class="{ 'is-active': locale === 'nl' }"
-              type="button"
-              @click="locale = 'nl'"
-            >
-              NL
-            </button>
-          </div>
-        </div>
 
-        <h1>{{ activeCopy.title }}</h1>
-        <p class="street-lede">
+<template>
+  <main class="page street">
+    <header class="street-top">
+      <p class="label street-site">{{ site.siteName }} — {{ activeCopy.kicker }}</p>
+      <div class="street-language" role="group" :aria-label="activeCopy.languageLabel">
+        <button
+          class="street-language-button"
+          type="button"
+          lang="en"
+          :aria-label="activeCopy.languageOptionEn"
+          :aria-pressed="locale === 'en' ? 'true' : 'false'"
+          @click="locale = 'en'"
+        >
+          EN
+        </button>
+        <button
+          class="street-language-button"
+          type="button"
+          lang="nl"
+          :aria-label="activeCopy.languageOptionNl"
+          :aria-pressed="locale === 'nl' ? 'true' : 'false'"
+          @click="locale = 'nl'"
+        >
+          NL
+        </button>
+      </div>
+    </header>
+
+    <div class="street-grid">
+      <div class="street-copy">
+        <h1 class="page-title street-title">{{ activeCopy.title }}</h1>
+        <p class="page-lede street-lede">
           {{ activeCopy.intro }}
         </p>
       </div>
 
-      <div class="street-card">
+      <div class="street-panel">
         <template v-if="pending">
-          <div class="street-state">
-            <h2>{{ activeCopy.loadingTitle }}</h2>
+          <div class="street-state" role="status">
+            <h2 class="street-heading">{{ activeCopy.loadingTitle }}</h2>
             <p>{{ activeCopy.loadingBody }}</p>
           </div>
         </template>
 
         <template v-else-if="notFound">
           <div class="street-state">
-            <h2>{{ activeCopy.notFoundTitle }}</h2>
+            <h2 class="street-heading">{{ activeCopy.notFoundTitle }}</h2>
             <p>
               {{ activeCopy.notFoundBody }}
               <a href="https://instagram.com/verycrunchy" target="_blank" rel="noopener">@verycrunchy</a>.
@@ -349,34 +379,32 @@
         </template>
 
         <template v-else-if="submitSuccess">
-          <div class="street-state">
-            <h2>{{ activeCopy.successTitle }}</h2>
+          <div class="street-state" role="status">
+            <h2 class="street-heading">{{ activeCopy.successTitle }}</h2>
             <p>{{ submitSuccess.galleryUrl ? activeCopy.successReadyBody : activeCopy.successBody }}</p>
-            <p class="street-note">{{ activeCopy.successNote }}</p>
-            <NuxtLink
-              v-if="submitSuccess.galleryUrl"
-              :to="submitSuccess.galleryUrl"
-              class="street-primary"
-            >
-              {{ activeCopy.viewGallery }}
-            </NuxtLink>
+            <p class="label">{{ activeCopy.successNote }}</p>
+            <p v-if="submitSuccess.galleryUrl" class="street-actions">
+              <NuxtLink :to="submitSuccess.galleryUrl" class="button button--marker">
+                {{ activeCopy.viewGallery }}
+              </NuxtLink>
+            </p>
           </div>
         </template>
 
         <template v-else>
-          <div v-if="session?.galleryReady && session.galleryToken" class="street-ready">
-            <p>{{ activeCopy.unlockedAfterForm }}</p>
-          </div>
+          <p v-if="session?.galleryReady && session.galleryToken" class="street-ready">
+            {{ activeCopy.unlockedAfterForm }}
+          </p>
 
           <form class="street-form" @submit.prevent="submitRequest">
             <div class="street-form-head">
-              <h2>{{ isMatchedFlow ? activeCopy.matchedFormTitle : activeCopy.formTitle }}</h2>
+              <h2 class="street-heading">{{ isMatchedFlow ? activeCopy.matchedFormTitle : activeCopy.formTitle }}</h2>
               <p>{{ isMatchedFlow ? activeCopy.matchedFormIntro : activeCopy.formIntro }}</p>
             </div>
 
-            <label class="street-field">
-              <span>{{ activeCopy.methodLabel }}</span>
-              <select v-model="contactMethod">
+            <label class="field">
+              <span class="field-label">{{ activeCopy.methodLabel }}</span>
+              <select v-model="contactMethod" class="input street-select">
                 <option
                   v-for="option in contactMethodOptions"
                   :key="option.value"
@@ -387,307 +415,285 @@
               </select>
             </label>
 
-            <label class="street-field">
-              <span>{{ activeMethod.valueLabel }}</span>
+            <label class="field">
+              <span class="field-label">{{ activeMethod.valueLabel }}</span>
               <input
                 v-model="contactValue"
+                class="input"
                 :placeholder="activeMethod.placeholder"
                 :autocomplete="activeAutocomplete"
                 required
               >
             </label>
 
-            <label class="street-field">
-              <span>{{ activeCopy.nameLabel }} <small>({{ activeCopy.nameOptional }})</small></span>
+            <label class="field">
+              <span class="field-label">
+                {{ activeCopy.nameLabel }} <span class="street-optional">({{ activeCopy.nameOptional }})</span>
+              </span>
               <input
                 v-model="firstName"
+                class="input"
                 :placeholder="activeCopy.namePlaceholder"
                 autocomplete="given-name"
               >
             </label>
 
             <template v-if="!isMatchedFlow">
-              <label class="street-field">
-                <span>{{ activeCopy.descriptionLabel }} <small>({{ activeCopy.nameOptional }})</small></span>
+              <label class="field">
+                <span class="field-label">
+                  {{ activeCopy.descriptionLabel }} <span class="street-optional">({{ activeCopy.nameOptional }})</span>
+                </span>
                 <textarea
                   v-model="description"
+                  class="input"
                   rows="3"
                   :placeholder="activeCopy.descriptionPlaceholder"
                 />
               </label>
 
-              <label class="street-field">
-                <span>{{ activeCopy.selfieLabel }} <small>({{ activeCopy.selfieHint }})</small></span>
+              <label class="field">
+                <span class="field-label">
+                  {{ activeCopy.selfieLabel }} <span class="street-optional">({{ activeCopy.selfieHint }})</span>
+                </span>
                 <input
+                  class="street-file-input"
                   type="file"
                   accept="image/*"
                   @change="onSelfieSelected"
                 >
-                <small class="street-file-help">{{ activeCopy.selfieHelp }}</small>
-                <small v-if="selfieFile" class="street-file">{{ selfieFile.name }}</small>
+                <span class="street-help">{{ activeCopy.selfieHelp }}</span>
+                <span v-if="selfieFile" class="label street-file-name">{{ selfieFile.name }}</span>
               </label>
             </template>
 
-            <label class="street-check">
-              <input v-model="consentPublish" type="checkbox">
-              <span>{{ activeCopy.publishConsent }}</span>
-            </label>
+            <div class="street-consent">
+              <label class="street-check">
+                <input v-model="consentPublish" type="checkbox">
+                <span>{{ activeCopy.publishConsent }}</span>
+              </label>
+              <p class="street-help">{{ activeCopy.publishHelp }}</p>
+            </div>
 
-            <p class="street-consent-note">{{ activeCopy.publishHelp }}</p>
+            <p v-if="submitError" class="street-error" role="alert">{{ submitError }}</p>
 
-            <p v-if="submitError" class="street-error">{{ submitError }}</p>
-
-            <button class="street-primary" :disabled="submitting" type="submit">
-              {{ submitting ? activeCopy.submitting : activeCopy.submit }}
-            </button>
+            <p class="street-actions">
+              <button class="button button--marker" :disabled="submitting" type="submit">
+                {{ submitting ? activeCopy.submitting : activeCopy.submit }}
+              </button>
+            </p>
           </form>
         </template>
       </div>
-    </section>
+    </div>
   </main>
 </template>
 
 <style scoped>
-  .street-page {
+  /* No site header on this page (layout: false), so the kit's header clearance is dropped. */
+  .street {
+    padding-top: clamp(1.5rem, 4vw, 2.5rem);
     min-height: 100dvh;
-    padding: 4.75rem 1.25rem 2.5rem;
-    background:
-      radial-gradient(circle at top, rgba(199, 133, 58, 0.16), transparent 30%),
-      radial-gradient(circle at bottom left, rgba(92, 125, 172, 0.18), transparent 34%),
-      linear-gradient(180deg, rgb(12, 13, 16), rgb(8, 9, 12));
-    color: #f5f1ea;
+    color-scheme: dark;
   }
 
-  .street-shell {
-    max-width: 72rem;
-    margin: 0 auto;
+  .street-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1.5rem;
+    padding-bottom: 0.75rem;
+    margin-bottom: clamp(2.5rem, 6vw, 4.5rem);
+    border-bottom: 1px solid var(--color-rule);
+  }
+
+  .street-language {
+    display: flex;
+    gap: 0.25rem;
+  }
+
+  .street-language-button {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--color-muted);
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    cursor: pointer;
+  }
+
+  .street-language-button:hover {
+    color: var(--color-paper);
+  }
+
+  .street-language-button[aria-pressed="true"] {
+    border-color: var(--color-paper);
+    color: var(--color-paper);
+  }
+
+  .street-grid {
     display: grid;
-    gap: 2rem;
+    gap: clamp(3rem, 6vw, 4.5rem);
   }
 
-  @media (min-width: 980px) {
-    .street-shell {
-      grid-template-columns: minmax(auto, 1.08fr) minmax(20rem, 31rem);
+  @media (min-width: 62rem) {
+    .street-grid {
+      grid-template-columns: minmax(0, 1.1fr) minmax(20rem, 30rem);
       align-items: start;
     }
   }
 
-  .street-copy {
-    padding-top: 0.75rem;
-  }
-
-  .street-topbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 1rem;
-  }
-
-  .street-kicker {
-    margin: 0;
-    font-size: 0.78rem;
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
-    color: rgba(234, 226, 215, 0.72);
-  }
-
-  .street-language {
-    display: inline-flex;
-    gap: 0.35rem;
-    padding: 0.25rem;
-    border: 1px solid rgba(226, 213, 195, 0.16);
-    border-radius: 999px;
-    background: rgba(19, 20, 25, 0.82);
-  }
-
-  .street-language-button {
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
-    color: rgba(234, 226, 215, 0.72);
-    font: inherit;
-    font-size: 0.75rem;
-    font-weight: 700;
-    letter-spacing: 0.1em;
-    cursor: pointer;
-    padding: 0.45rem 0.78rem;
-    text-transform: uppercase;
-  }
-
-  .street-language-button.is-active {
-    background: linear-gradient(135deg, rgba(214, 177, 121, 0.22), rgba(201, 138, 61, 0.42));
-    color: #fff4e2;
-  }
-
-  h1 {
-    margin: 0;
-    font-family: "Bricolage Grotesque", sans-serif;
-    font-size: clamp(2.5rem, 5vw, 5rem);
-    line-height: 1.2;
-    letter-spacing: -0.04em;
+  .street-title {
+    font-size: clamp(2.75rem, 6.5vw, 5.75rem);
+    line-height: 0.92;
     max-width: 12ch;
   }
 
   .street-lede {
-    max-width: 38rem;
-    margin: 0.75rem 0 0;
-    color: #d1c8bb;
-    font-size: 1.02rem;
-    line-height: 1.72;
+    margin-top: 1.75rem;
+    color: var(--color-paper-soft);
   }
 
-  .street-card {
-    border: 1px solid rgba(226, 213, 195, 0.14);
-    border-radius: 1.7rem;
-    padding: 1.3rem;
-    background:
-      linear-gradient(180deg, rgba(25, 25, 30, 0.92), rgba(13, 14, 18, 0.96));
-    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.32);
+  .street-panel {
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--color-rule);
   }
 
   .street-form,
   .street-state {
     display: grid;
+    gap: 1.6rem;
+  }
+
+  .street-state {
     gap: 1rem;
   }
 
   .street-form-head {
     display: grid;
-    gap: 0.45rem;
-    margin-bottom: 0.15rem;
+    gap: 0.5rem;
   }
 
-  .street-form-head h2,
-  .street-state h2 {
+  .street-heading {
     margin: 0;
-    font-size: 1.35rem;
-    letter-spacing: -0.025em;
-    color: #fff8ee;
+    font-weight: 800;
+    font-size: clamp(1.6rem, 2.6vw, 2.1rem);
+    line-height: 1.05;
+    letter-spacing: -0.035em;
   }
 
   .street-form-head p,
   .street-state p {
     margin: 0;
-    color: #cfc6b8;
-    line-height: 1.62;
+    color: var(--color-muted);
+  }
+
+  .street-state .label {
+    color: var(--color-faint);
   }
 
   .street-ready {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 1rem;
-    border: 1px solid rgba(214, 177, 121, 0.24);
-    border-radius: 1rem;
-    padding: 0.95rem 1rem;
-    background: rgba(201, 138, 61, 0.09);
+    margin: 0 0 1.75rem;
+    padding-left: 1rem;
+    border-left: 2px solid var(--color-paper);
+    color: var(--color-paper);
   }
 
-  .street-ready p {
-    margin: 0;
-    color: #fff3df;
+  .street-optional {
+    color: var(--color-faint);
   }
 
-  .street-ready a {
-    color: #f6d7ac;
-    font-weight: 700;
-    text-decoration: none;
+  .street-select {
+    cursor: pointer;
   }
 
-  .street-field {
-    display: grid;
-    gap: 0.52rem;
+  .street-select option {
+    background: var(--color-ink);
+    color: var(--color-paper);
   }
 
-  .street-field span {
-    font-size: 0.9rem;
-    color: #f2e7d7;
-  }
-
-  .street-field small,
-  .street-file,
-  .street-file-help {
-    color: #9f968a;
-  }
-
-  .street-field input,
-  .street-field select,
-  .street-field textarea {
+  /* File input styled to match .button; the native control stays keyboard-reachable. */
+  .street-file-input {
     width: 100%;
-    border: 1px solid rgba(196, 178, 153, 0.24);
-    border-radius: 1rem;
-    background: rgba(10, 11, 15, 0.88);
-    padding: 0.95rem 1rem;
-    color: #fff8ee;
-    font: inherit;
-    transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+    min-height: 2.75rem;
+    color: var(--color-muted);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
   }
 
-  .street-field input:focus,
-  .street-field select:focus,
-  .street-field textarea:focus {
-    outline: none;
-    border-color: rgba(214, 177, 121, 0.72);
-    box-shadow: 0 0 0 4px rgba(214, 177, 121, 0.12);
+  .street-file-input::file-selector-button {
+    min-height: 2.75rem;
+    margin-right: 1rem;
+    padding: 0.6rem 1.1rem;
+    border: 1px solid var(--color-paper);
+    background: transparent;
+    color: var(--color-paper);
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    cursor: pointer;
   }
 
-  .street-field textarea {
-    resize: vertical;
-    min-height: 7rem;
+  .street-file-input:hover::file-selector-button {
+    background: var(--color-paper);
+    color: var(--color-ink);
+  }
+
+  .street-help {
+    font-size: 0.9375rem;
+    line-height: 1.5;
+    color: var(--color-muted);
+  }
+
+  .street-file-name {
+    color: var(--color-paper);
+    overflow-wrap: anywhere;
+  }
+
+  .street-consent {
+    display: grid;
+    gap: 0.5rem;
   }
 
   .street-check {
     display: flex;
-    gap: 0.8rem;
-    align-items: start;
-    color: #f2e7d7;
-    line-height: 1.48;
+    gap: 0.85rem;
+    align-items: flex-start;
+    min-height: 2.75rem;
+    line-height: 1.45;
+    cursor: pointer;
   }
 
   .street-check input {
-    margin-top: 0.18rem;
-  }
-
-  .street-consent-note,
-  .street-note {
-    margin: 0;
-    color: #9f968a;
-    font-size: 0.9rem;
-    line-height: 1.55;
-  }
-
-  .street-primary {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 3.15rem;
-    border: none;
-    border-radius: 1rem;
-    background: linear-gradient(135deg, rgb(228, 190, 131), rgb(193, 128, 51));
-    color: rgb(21, 14, 7);
-    font-weight: 800;
-    padding: 0.9rem 1.35rem;
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin: 0.1rem 0 0;
+    accent-color: var(--color-marker);
     cursor: pointer;
-    text-decoration: none;
-    transition: transform 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
-    box-shadow: 0 18px 36px rgba(193, 128, 51, 0.18);
   }
 
-  .street-primary:hover {
-    transform: translateY(-1px);
-  }
-
-  .street-primary:disabled {
-    cursor: wait;
-    opacity: 0.68;
-    transform: none;
+  .street-consent .street-help {
+    margin: 0;
+    padding-left: 2.1rem;
   }
 
   .street-error {
     margin: 0;
-    color: #ffb4b0;
-    font-size: 0.94rem;
+    padding-left: 1rem;
+    border-left: 2px solid var(--color-error);
+    color: var(--color-error);
+  }
+
+  .street-actions {
+    margin: 0;
+  }
+
+  .street-actions .button {
+    min-width: 12rem;
+  }
+
+  .street-actions .button:disabled {
+    cursor: wait;
   }
 </style>

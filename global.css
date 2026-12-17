@@ -1,8 +1,7 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "IBM Plex Sans", sans-serif;
-  --font-poppins: Poppins, sans-serif;
+  --font-sans: "Bricolage Grotesque", system-ui, sans-serif;
 
   --color-dim: #a3a3a3;
   --color-surface: rgb(13 13 17);
@@ -19,6 +18,22 @@
 
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* ── "Contact print" redesign tokens ───────────── */
+  --font-display: "Bricolage Grotesque", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --color-ink: #0f0e0c;          /* page ground */
+  --color-paper: #ece8e1;        /* primary text */
+  --color-paper-soft: #cfcac1;   /* long-form body text */
+  --color-muted: #a39e94;        /* secondary text, 7.4:1 on ink */
+  --color-faint: #8a857b;        /* captions and labels, 5.4:1 on ink */
+  --color-rule: #3a3833;         /* hairlines */
+  --color-leader: #4a4740;       /* dotted leaders */
+  --color-marker: #c8f13a;       /* highlighter; only ever behind ink-coloured text */
+  --color-ink-raised: #181714;   /* photo placeholders, the one step above the ground */
+  --color-scrim: rgba(15, 14, 12, 0.82); /* caption strips laid over photos */
+  --color-error: #f2a7a0;        /* form errors; 9.6:1 on ink */
 }
 
 /* ── Base ─────────────────────────────────────────── */
@@ -27,6 +42,8 @@
 }
 
 html {
+  background: var(--color-ink);
+  color: var(--color-paper);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -78,9 +95,35 @@ a {
 
 /* ── Focus rings ────────────────────────────────────── */
 :focus-visible {
-  outline: 2px solid rgba(142, 168, 195, 0.7);
+  outline: 2px solid var(--color-marker);
   outline-offset: 3px;
-  border-radius: 4px;
+}
+
+/* A highlighter stroke behind a phrase. The band stops short of the line box,
+   so wrapped lines keep a gap between strokes instead of merging into blocks. */
+.marker {
+  background: linear-gradient(
+    to bottom,
+    transparent 0.14em,
+    var(--color-marker) 0.14em,
+    var(--color-marker) calc(100% - 0.06em),
+    transparent calc(100% - 0.06em)
+  );
+  color: var(--color-ink);
+  padding: 0 0.12em;
+  margin: 0 -0.04em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  text-decoration: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* ── Directus Visual Editing ────────────────────────── */
@@ -97,4 +140,352 @@ a {
 [data-directus-visual-editing] [data-directus-field]:hover {
   outline: 2px solid rgba(102, 68, 255, 0.85);
   background: rgba(102, 68, 255, 0.04);
+}
+
+/* ══ Contact print kit ═══════════════════════════════════════════════
+   Shared building blocks for every page. Pages add their own scoped
+   layout on top; type, colour and these patterns live here only.
+   ════════════════════════════════════════════════════════════════════ */
+
+/* Page container; the sticky header sits above it in the flow. */
+.page {
+  max-width: 77.5rem;
+  margin: 0 auto;
+  padding: clamp(1.5rem, 5vw, 4rem) clamp(1.25rem, 4vw, 3.5rem) clamp(3.5rem, 8vw, 6.5rem);
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  line-height: 1.55;
+  color: var(--color-paper);
+}
+
+.page a:not([class]),
+.text-link {
+  color: var(--color-paper);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+.page a:not([class]):hover,
+.text-link:hover {
+  text-decoration-color: var(--color-marker);
+}
+
+/* Big page heading, lowercase by convention in copy, not by transform. */
+.page-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: clamp(3rem, 9vw, 8rem);
+  line-height: 0.85;
+  letter-spacing: -0.05em;
+  overflow-wrap: anywhere;
+}
+
+/* The sentence or two under a page title. */
+.page-lede {
+  margin: 0;
+  max-width: 44ch;
+  font-size: clamp(1.25rem, 2vw, 1.6rem);
+  line-height: 1.3;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.muted {
+  color: var(--color-muted);
+}
+
+/* ── Sections ──────────────────────────────────── */
+.section {
+  padding-bottom: clamp(3.5rem, 9vw, 8rem);
+}
+
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem 1.5rem;
+  margin-bottom: 2rem;
+}
+
+.section-title {
+  margin: 0 0 1.75rem;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: clamp(2.5rem, 5.2vw, 4.75rem);
+  line-height: 0.95;
+  letter-spacing: -0.045em;
+}
+
+.section-head .section-title {
+  margin: 0;
+}
+
+/* Small mono line: meta, counts, "nothing published yet." */
+.section-meta,
+.label {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  color: var(--color-faint);
+}
+
+.section-meta a,
+.label a {
+  color: var(--color-paper);
+}
+
+/* Photo captions and frame labels: "fr. 02 — cutting across". */
+.caption {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--color-faint);
+  text-transform: lowercase;
+}
+
+.rule {
+  border: 0;
+  border-top: 1px solid var(--color-rule);
+  margin: 0;
+}
+
+/* ── Dotted-leader index (projects, posts, sets, timelines) ── */
+.index {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-bottom: 1px solid var(--color-rule);
+}
+
+.index-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 1.4rem 0 1.6rem;
+  border-top: 1px solid var(--color-rule);
+}
+
+.index-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  min-height: 2.75rem; /* tap target, even when a short title fits on one line */
+  gap: 0.25rem 0.9rem;
+  color: var(--color-paper);
+  text-decoration: none;
+}
+
+.index-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(1.75rem, 3.2vw, 2.75rem);
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+}
+
+.index-leader {
+  flex: 1 1 2.5rem;
+  min-width: 1.5rem;
+  border-bottom: 2px dotted var(--color-leader);
+  transform: translateY(-0.3em);
+  transition: border-color 0.2s ease;
+}
+
+.index-link:hover .index-leader {
+  border-color: var(--color-marker);
+}
+
+.index-kind {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.index-desc {
+  margin: 0;
+  max-width: 62ch;
+  color: var(--color-muted);
+}
+
+.index-meta {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  color: var(--color-faint);
+  margin-left: 0.25rem;
+}
+
+/* ── Plain controls: square, hairline, no shadows ── */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.6rem 1.1rem;
+  border: 1px solid var(--color-paper);
+  background: transparent;
+  color: var(--color-paper);
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: var(--color-paper);
+  color: var(--color-ink);
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* The one loud button per page, at most. */
+.button--marker {
+  background: var(--color-marker);
+  border-color: var(--color-marker);
+  color: var(--color-ink);
+}
+
+.button--marker:hover {
+  background: var(--color-paper);
+  border-color: var(--color-paper);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.field-label {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  color: var(--color-muted);
+}
+
+.input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 2.75rem;
+  padding: 0.55rem 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-leader);
+  background: transparent;
+  color: var(--color-paper);
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+}
+
+.input:focus {
+  outline: none;
+  border-bottom-color: var(--color-marker);
+}
+
+textarea.input {
+  min-height: 6rem;
+  resize: vertical;
+}
+
+/* ── Long-form text (blog posts, photo stories) ── */
+.prose {
+  max-width: 66ch;
+  font-size: 1.1875rem;
+  line-height: 1.65;
+  color: var(--color-paper-soft);
+}
+
+.prose > * + * {
+  margin-top: 1.15em;
+}
+
+.prose h2,
+.prose h3 {
+  margin-top: 2em;
+  color: var(--color-paper);
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+}
+
+.prose h2 { font-size: 2rem; }
+.prose h3 { font-size: 1.5rem; }
+
+.prose a {
+  color: var(--color-paper);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+.prose a:hover {
+  text-decoration-color: var(--color-marker);
+}
+
+.prose strong {
+  color: var(--color-paper);
+}
+
+.prose blockquote {
+  margin-left: 0;
+  padding-left: 1.1rem;
+  border-left: 2px solid var(--color-marker);
+  color: var(--color-paper);
+}
+
+.prose code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  color: var(--color-paper);
+}
+
+.prose pre {
+  overflow-x: auto;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--color-rule);
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+
+.prose pre code {
+  font-size: inherit;
+}
+
+.prose img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.prose figcaption {
+  margin-top: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--color-faint);
+}
+
+.prose hr {
+  border: 0;
+  border-top: 1px solid var(--color-rule);
+}
+
+.prose ul,
+.prose ol {
+  padding-left: 1.25em;
+}
+
+/* Tailwind's preflight strips list markers; long-form text wants them back. */
+.prose ul { list-style: disc; }
+.prose ol { list-style: decimal; }
+
+.prose li::marker {
+  color: var(--color-faint);
 }

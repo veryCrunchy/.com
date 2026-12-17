@@ -1,4 +1,6 @@
-    <script setup lang="ts">
+<script setup lang="ts">
+  import { computed, ref, watch } from "vue";
+
   type artists = {
     id: number;
     name: string;
@@ -42,22 +44,28 @@
     image: string;
   }
 
-  const rangeModes = [
-    { id: "today", name: "today", desc: "from" },
-    { id: "weeks", name: "4 weeks", desc: "from the past" },
-    { id: "months", name: "6 months", desc: "from the past" },
-    { id: "lifetime", name: "lifetime", desc: "" },
-  ];
-  const statModes = [
-    { id: "genres", name: "genres" },
-    { id: "tracks", name: "tracks" },
-    { id: "artists", name: "artists" },
-    { id: "albums", name: "albums" },
-  ];
+  /** One row of the index, whatever the stat mode. */
+  interface StatRow {
+    id: number;
+    href: string;
+    title: string;
+    sub: string | null;
+    image: string | null;
+    streams: number;
+    playedMs: number;
+  }
+
+  const { t } = useI18n();
+
+  const rangeModes = [{ id: "today" }, { id: "weeks" }, { id: "months" }, { id: "lifetime" }];
+  const statModes = [{ id: "genres" }, { id: "tracks" }, { id: "artists" }, { id: "albums" }];
 
   const route = useRoute();
-  const range = ref(rangeModes[2].id);
-  const stats = ref(statModes[1].id);
+  const userParam = route.params.user;
+  const userId = String(Array.isArray(userParam) ? userParam[0] : userParam);
+
+  const range = ref("months");
+  const stats = ref("tracks");
   const setActiveTab = (newRange: string) => {
     range.value = newRange;
   };
@@ -65,25 +73,26 @@
     stats.value = newStats;
   };
   const { data: user } = await useFetch<{ item: User }>(
-    `https://api.stats.fm/api/v1/users/${route.params.user[0]}/`
+    `https://api.stats.fm/api/v1/users/${userId}/`
   );
 
   const url = "https://stats.fm";
 
   useHead({
-    title: user.value
-      ? `${user.value.item.displayName}'s better stats.fm stats`
-      : "User not found",
-    meta: [
-      user.value
-        ? {
-            name: "description",
-            content: `View ${user.value.item.displayName}'s weight based stats.fm stats!`,
-          }
-        : {},
-      user.value ? { name: "og:image", content: user.value?.item.image } : {},
+    title: () =>
+      user.value ? t("statsfm.seoTitle", { name: user.value.item.displayName }) : t("statsfm.seoTitleNotFound"),
+    meta: computed(() => [
+      ...(user.value
+        ? [
+            {
+              name: "description",
+              content: t("statsfm.seoDescription", { name: user.value.item.displayName }),
+            },
+            { property: "og:image", content: user.value.item.image },
+          ]
+        : []),
       { name: "theme-color", content: "rgb(30 215 96)" },
-    ],
+    ]),
 
     link: [{ rel: "icon", type: "image/x-icon", href: "/statsfm.webp" }],
   });
@@ -93,7 +102,7 @@
     status: trackStatus,
   } = await useFetch<{
     items: Track[];
-  }>(`https://api.stats.fm/api/v1/users/${route.params.user[0]}/top/tracks`, {
+  }>(`https://api.stats.fm/api/v1/users/${userId}/top/tracks`, {
     query: { range },
     lazy: true,
     server: false,
@@ -104,7 +113,7 @@
     status: artistStatus,
   } = await useFetch<{
     items: Artist[];
-  }>(`https://api.stats.fm/api/v1/users/${route.params.user[0]}/top/artists`, {
+  }>(`https://api.stats.fm/api/v1/users/${userId}/top/artists`, {
     query: { range },
     lazy: true,
     server: false,
@@ -116,40 +125,20 @@
     status: albumStatus,
   } = await useFetch<{
     items: Album[];
-  }>(`https://api.stats.fm/api/v1/users/${route.params.user[0]}/top/albums`, {
+  }>(`https://api.stats.fm/api/v1/users/${userId}/top/albums`, {
     query: { range },
     lazy: true,
     server: false,
     immediate: false,
   });
-  function filterTracks() {
-    if (trackStatus.value == "idle") fetchTracks();
-    return tracks.value?.items.sort((a, b) => {
-      return (
-        calculateCombinedScore(b.streams, b.playedMs) -
-        calculateCombinedScore(a.streams, a.playedMs)
-      );
-    });
-  }
-  function filterAlbums() {
-    if (albumStatus.value == "idle") fetchAlbums();
-    return albums.value?.items.sort((a, b) => {
-      return (
-        calculateCombinedScore(b.streams, b.playedMs) -
-        calculateCombinedScore(a.streams, a.playedMs)
-      );
-    });
-  }
-  function filterArtists() {
-    if (artistStatus.value == "idle") fetchArtists();
 
-    return artists.value?.items.sort((a: any, b: any) => {
-      return (
-        calculateCombinedScore(b.streams, b.playedMs) -
-        calculateCombinedScore(a.streams, a.playedMs)
-      );
-    });
-  }
+  // Artists and albums load the first time their tab is opened; range changes refetch via `query`.
+  watch(stats, (mode) => {
+    if (mode === "tracks" && trackStatus.value === "idle") fetchTracks();
+    if (mode === "artists" && artistStatus.value === "idle") fetchArtists();
+    if (mode === "albums" && albumStatus.value === "idle") fetchAlbums();
+  });
+
   function calculateCombinedScore(streams: number, totalTime: number) {
     const streamWeight = 0.7 * streams;
     const timeWeight = 0.3 * (totalTime / 60000 / 2);
@@ -157,460 +146,344 @@
     return streamWeight + timeWeight;
   }
 
+  const byScore = (a: { streams: number; playedMs: number }, b: { streams: number; playedMs: number }) =>
+    calculateCombinedScore(b.streams, b.playedMs) - calculateCombinedScore(a.streams, a.playedMs);
+
+  // Sorted copies, so the fetched data is never mutated during render.
+  const sortedTracks = computed(() => [...(tracks.value?.items ?? [])].sort(byScore));
+  const sortedArtists = computed(() => [...(artists.value?.items ?? [])].sort(byScore));
+  const sortedAlbums = computed(() => [...(albums.value?.items ?? [])].sort(byScore));
+
+  const rows = computed<StatRow[]>(() => {
+    if (stats.value === "tracks") {
+      return sortedTracks.value.map((item) => ({
+        id: item.track.id,
+        href: `${url}/track/${item.track.id}`,
+        title: item.track.name,
+        sub: item.track.artists[0]?.name ?? t("statsfm.unknown"),
+        image: item.track.albums[0]?.image ?? null,
+        streams: item.streams,
+        playedMs: item.playedMs,
+      }));
+    }
+
+    if (stats.value === "artists") {
+      return sortedArtists.value.map((item) => ({
+        id: item.artist.id,
+        href: `${url}/artist/${item.artist.id}`,
+        title: item.artist.name,
+        sub: null,
+        image: item.artist.image || null,
+        streams: item.streams,
+        playedMs: item.playedMs,
+      }));
+    }
+
+    if (stats.value === "albums") {
+      return sortedAlbums.value.map((item) => ({
+        id: item.album.id,
+        href: `${url}/album/${item.album.id}`,
+        title: item.album.name,
+        sub: item.album.artists[0]?.name ?? t("statsfm.unknown"),
+        image: item.album.image || null,
+        streams: item.streams,
+        playedMs: item.playedMs,
+      }));
+    }
+
+    return [];
+  });
+
+  const activeStatus = computed(() => {
+    if (stats.value === "tracks") return trackStatus.value;
+    if (stats.value === "artists") return artistStatus.value;
+    if (stats.value === "albums") return albumStatus.value;
+    return "success";
+  });
+
+  const isLoading = computed(
+    () => !rows.value.length && (activeStatus.value === "idle" || activeStatus.value === "pending")
+  );
+
+  const contextLabel = computed(() => {
+    const mode = rangeModes.find((r) => r.id === range.value)?.id ?? "lifetime";
+    return t(`statsfm.context.${mode}`, { stats: t(`statsfm.stat.${stats.value}`) });
+  });
+
   function formatTime(ms: number) {
     const minutes = Math.floor(ms / 60000);
-    return `${minutes} minutes`;
+    return t("statsfm.minutes", minutes);
   }
+
+  const rank = (index: number) => String(index + 1).padStart(2, "0");
 </script>
 
 <template>
-  <div class="sfm-page">
-
+  <main class="page sfm">
     <!-- ── Not found ─────────────────────────── -->
-    <div v-if="!user" class="sfm-empty">
-      <p class="sfm-empty-code">404</p>
-      <p class="sfm-empty-msg">User not found</p>
-      <p class="sfm-empty-sub">No stats.fm user exists at this URL.</p>
-    </div>
+    <template v-if="!user">
+      <h1 class="page-title">{{ t("statsfm.notFoundTitle") }}</h1>
+      <p class="page-lede sfm-empty-lede">{{ t("statsfm.notFoundLede") }}</p>
+      <p class="section-meta"><NuxtLink to="/" class="text-link">{{ t("statsfm.backHome") }}</NuxtLink></p>
+    </template>
 
     <template v-else>
-      <!-- ── Page header ────────────────────── -->
-      <header class="sfm-header">
-        <a :href="`${url}/${route.params.user}`" target="_blank" rel="noopener" class="sfm-user">
-          <img :src="user.item.image" alt="" class="sfm-avatar" />
-          <div>
-            <p class="sfm-display-name">{{ user.item.displayName }}</p>
-            <p class="sfm-sub-label">stats.fm profile</p>
-          </div>
-        </a>
-        <p class="sfm-context-label">
-          Top <span class="sfm-accent">{{ stats }}</span>
-          <template v-if="rangeModes.find(r => r.id === range)?.desc">
-            {{ " " + rangeModes.find(r => r.id === range)?.desc }}
-          </template>
-          <template v-if="range !== rangeModes[3].id">
-            {{ " " + rangeModes.find(r => r.id === range)?.name }}
-          </template>
-        </p>
+      <header class="sfm-head">
+        <img
+          v-if="user.item.image"
+          :src="user.item.image"
+          :alt="t('statsfm.avatarAlt', { name: user.item.displayName })"
+          class="sfm-avatar"
+          width="128"
+          height="128"
+        >
+        <div class="sfm-head-text">
+          <h1 class="page-title sfm-name">{{ user.item.displayName }}</h1>
+          <i18n-t keypath="statsfm.rankedBy" tag="p" class="section-meta" scope="global">
+            <template #context>{{ contextLabel }}</template>
+            <template #profile>
+              <a :href="`${url}/${userId}`" target="_blank" rel="noopener" class="sfm-profile-link">
+                <i18n-t keypath="statsfm.profileLink" scope="global">
+                  <template #brand><span class="brand-statsfm">stats.fm</span></template>
+                </i18n-t>
+              </a>
+            </template>
+          </i18n-t>
+        </div>
       </header>
 
-      <!-- ── Sticky controls ────────────────── -->
-      <div class="sfm-controls-bar">
-        <div class="sfm-pill-group">
+      <div class="sfm-controls">
+        <div class="sfm-group" role="group" :aria-label="t('statsfm.showGroup')">
+          <span class="label sfm-group-label" aria-hidden="true">{{ t("statsfm.showLabel") }}</span>
           <button
             v-for="tab in statModes"
             :key="tab.id"
-            :class="['sfm-pill', { 'sfm-pill--active': stats === tab.id }]"
+            type="button"
+            class="sfm-option"
+            :aria-pressed="stats === tab.id ? 'true' : 'false'"
             @click="setActiveStats(tab.id)"
-          >{{ tab.name }}</button>
+          >{{ t(`statsfm.stat.${tab.id}`) }}</button>
         </div>
-        <div class="sfm-pill-group">
+        <div class="sfm-group" role="group" :aria-label="t('statsfm.rangeGroup')">
+          <span class="label sfm-group-label" aria-hidden="true">{{ t("statsfm.rangeLabel") }}</span>
           <button
             v-for="tab in rangeModes"
             :key="tab.id"
-            :class="['sfm-pill', { 'sfm-pill--active': range === tab.id }]"
+            type="button"
+            class="sfm-option"
+            :aria-pressed="range === tab.id ? 'true' : 'false'"
             @click="setActiveTab(tab.id)"
-          >{{ tab.name }}</button>
+          >{{ t(`statsfm.range.${tab.id}`) }}</button>
         </div>
       </div>
 
-      <!-- ── Content grid ───────────────────── -->
-      <main class="sfm-grid-wrap">
+      <section class="sfm-list" aria-live="polite" :aria-busy="isLoading ? 'true' : 'false'">
+        <h2 class="sr-only">{{ contextLabel }}</h2>
 
-        <!-- Genres placeholder -->
-        <div v-if="stats === statModes[0].id" class="sfm-wip">
-          <span class="sfm-wip-icon">🎵</span>
-          <p class="sfm-wip-title">Genres coming soon</p>
-          <p class="sfm-wip-sub">This stat mode is still being built.</p>
-        </div>
+        <p v-if="stats === 'genres'" class="section-meta">{{ t("statsfm.genresSoon") }}</p>
+        <p v-else-if="isLoading" class="section-meta">{{ t("statsfm.loading") }}</p>
+        <p v-else-if="activeStatus === 'error'" class="section-meta">{{ t("statsfm.error") }}</p>
+        <p v-else-if="!rows.length" class="section-meta">{{ t("statsfm.empty") }}</p>
 
-        <!-- Skeleton loaders -->
-        <template v-else-if="
-          (stats === statModes[1].id && !tracks?.items?.length && trackStatus !== 'success') ||
-          (stats === statModes[2].id && !artists?.items?.length && artistStatus !== 'success') ||
-          (stats === statModes[3].id && !albums?.items?.length && albumStatus !== 'success')
-        ">
-          <div v-for="i in 24" :key="i" class="sfm-card sfm-card--skeleton">
-            <div class="sfm-card-img skeleton"></div>
-            <div class="sfm-card-body">
-              <div class="skeleton sfm-skel-title"></div>
-              <div class="skeleton sfm-skel-meta"></div>
-            </div>
-          </div>
-        </template>
-
-        <!-- Tracks -->
-        <template v-else-if="stats === statModes[1].id">
-          <a
-            v-for="(item, index) in filterTracks()"
-            :key="item.track.id"
-            :href="`${url}/track/${item.track.id}`"
-            target="_blank"
-            rel="noopener"
-            class="sfm-card"
-          >
-            <div class="sfm-card-img-wrap">
-              <img :src="item.track.albums[0].image" :alt="item.track.name" class="sfm-card-img" loading="lazy" />
-              <span class="sfm-rank">#{{ index + 1 }}</span>
-            </div>
-            <div class="sfm-card-body">
-              <p class="sfm-card-title">{{ item.track.name }}</p>
-              <p class="sfm-card-artist">{{ item.track.artists[0]?.name ?? "Unknown" }}</p>
-              <div class="sfm-card-meta">
-                <span>{{ item.streams }}×</span>
-                <span>{{ formatTime(item.playedMs) }}</span>
-              </div>
-            </div>
-          </a>
-        </template>
-
-        <!-- Artists -->
-        <template v-else-if="stats === statModes[2].id">
-          <a
-            v-for="(item, index) in filterArtists()"
-            :key="item.artist.id"
-            :href="`${url}/artist/${item.artist.id}`"
-            target="_blank"
-            rel="noopener"
-            class="sfm-card"
-          >
-            <div class="sfm-card-img-wrap">
-              <img :src="item.artist.image" :alt="item.artist.name" class="sfm-card-img sfm-card-img--round" loading="lazy" />
-              <span class="sfm-rank">#{{ index + 1 }}</span>
-            </div>
-            <div class="sfm-card-body">
-              <p class="sfm-card-title">{{ item.artist.name }}</p>
-              <div class="sfm-card-meta">
-                <span>{{ item.streams }}×</span>
-                <span>{{ formatTime(item.playedMs) }}</span>
-              </div>
-            </div>
-          </a>
-        </template>
-
-        <!-- Albums -->
-        <template v-else-if="stats === statModes[3].id">
-          <a
-            v-for="(item, index) in filterAlbums()"
-            :key="item.album.id"
-            :href="`${url}/album/${item.album.id}`"
-            target="_blank"
-            rel="noopener"
-            class="sfm-card"
-          >
-            <div class="sfm-card-img-wrap">
-              <img :src="item.album.image" :alt="item.album.name" class="sfm-card-img" loading="lazy" />
-              <span class="sfm-rank">#{{ index + 1 }}</span>
-            </div>
-            <div class="sfm-card-body">
-              <p class="sfm-card-title">{{ item.album.name }}</p>
-              <p class="sfm-card-artist">{{ item.album.artists[0]?.name ?? "Unknown" }}</p>
-              <div class="sfm-card-meta">
-                <span>{{ item.streams }}×</span>
-                <span>{{ formatTime(item.playedMs) }}</span>
-              </div>
-            </div>
-          </a>
-        </template>
-
-      </main>
+        <ol v-else class="index sfm-index">
+          <li v-for="(row, index) in rows" :key="row.id" class="index-row sfm-row">
+            <a :href="row.href" target="_blank" rel="noopener" class="sfm-link">
+              <img
+                v-if="row.image"
+                :src="row.image"
+                alt=""
+                class="sfm-art"
+                width="64"
+                height="64"
+                loading="lazy"
+                decoding="async"
+              >
+              <span v-else class="sfm-art" aria-hidden="true" />
+              <span class="sfm-body">
+                <span class="index-link sfm-line">
+                  <span class="sfm-rank">{{ rank(index) }}</span>
+                  <span class="index-title sfm-title">{{ row.title }}</span>
+                  <span class="index-leader" aria-hidden="true" />
+                  <span class="index-kind">{{ t("statsfm.plays", row.streams) }}</span>
+                </span>
+                <span class="index-desc sfm-desc">
+                  <template v-if="row.sub">{{ row.sub }} · </template>{{ formatTime(row.playedMs) }}
+                </span>
+              </span>
+            </a>
+          </li>
+        </ol>
+      </section>
     </template>
-  </div>
+  </main>
 </template>
 
 <style scoped>
-  /* ── Page shell ──────────────────────────────── */
-  .sfm-page {
-    min-height: 100dvh;
-    background-color: rgb(17 17 18);
-    color: #e4e4e7;
-    font-family: "IBM Plex Sans", sans-serif;
-    display: flex;
-    flex-direction: column;
+  .sfm-empty-lede {
+    margin: 2rem 0 1rem;
   }
-
-  /* ── Not found ───────────────────────────────── */
-  .sfm-empty {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
-    padding: 4rem 2rem;
-    text-align: center;
-  }
-  .sfm-empty-code  { font-size: 4rem; font-weight: 700; color: rgb(30 215 96); line-height: 1; }
-  .sfm-empty-msg   { font-size: 1.25rem; font-weight: 600; color: #e4e4e7; }
-  .sfm-empty-sub   { font-size: 0.9rem; color: #71717a; }
 
   /* ── Header ─────────────────────────────────── */
-  .sfm-header {
+  .sfm-head {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
     flex-wrap: wrap;
-    gap: 1rem;
-    padding: 1.5rem 1.5rem 0.75rem;
-    max-width: 90rem;
-    width: 100%;
-    margin: 0 auto;
-  }
-
-  .sfm-user {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    text-decoration: none;
+    align-items: flex-end;
+    gap: 1.25rem 1.75rem;
+    margin-bottom: clamp(2.5rem, 5vw, 4rem);
   }
 
   .sfm-avatar {
-    width: 2.75rem;
-    height: 2.75rem;
-    border-radius: 50%;
-    object-fit: cover;
-    border: 2px solid rgba(30, 215, 96, 0.4);
-  }
-
-  .sfm-display-name {
-    font-size: 1rem;
-    font-weight: 600;
-    color: #f4f4f5;
-    line-height: 1.2;
-  }
-
-  .sfm-sub-label {
-    font-size: 0.75rem;
-    color: #71717a;
-    margin-top: 0.1rem;
-  }
-
-  .sfm-context-label {
-    font-size: 0.82rem;
-    color: #71717a;
-    text-align: right;
-  }
-
-  .sfm-accent {
-    color: rgb(30 215 96);
-    font-weight: 600;
-  }
-
-  /* ── Sticky controls ─────────────────────────── */
-  .sfm-controls-bar {
-    position: sticky;
-    top: 3.25rem; /* matches nav height */
-    z-index: 30;
-    background: rgba(17, 17, 18, 0.85);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border-bottom: 1px solid rgba(39, 39, 42, 0.8);
-    padding: 0.6rem 1.5rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 0.6rem;
-  }
-
-  .sfm-pill-group {
-    display: flex;
-    background: rgb(24 24 28);
-    border-radius: 0.65rem;
-    padding: 0.2rem;
-    gap: 0.1rem;
-  }
-
-  .sfm-pill {
-    font-size: 0.8rem;
-    font-weight: 500;
-    color: #a1a1aa;
-    background: transparent;
-    border: none;
-    border-radius: 0.45rem;
-    padding: 0.3rem 0.85rem;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: color 0.15s, background 0.15s;
-    line-height: 1.4;
-  }
-
-  .sfm-pill:hover {
-    color: #e4e4e7;
-    background: rgba(30, 215, 96, 0.06);
-  }
-
-  .sfm-pill--active {
-    color: rgb(30 215 96);
-    background: rgba(30, 215, 96, 0.12);
-  }
-
-  /* ── WIP placeholder ─────────────────────────── */
-  .sfm-wip {
-    grid-column: 1 / -1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.6rem;
-    padding: 5rem 2rem;
-    text-align: center;
-  }
-  .sfm-wip-icon  { font-size: 2.5rem; }
-  .sfm-wip-title { font-size: 1.1rem; font-weight: 600; color: #e4e4e7; }
-  .sfm-wip-sub   { font-size: 0.85rem; color: #71717a; }
-
-  /* ── Grid ────────────────────────────────────── */
-  .sfm-grid-wrap {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 0.85rem;
-    padding: 1.25rem 1.5rem 3rem;
-    max-width: 90rem;
-    width: 100%;
-    margin: 0 auto;
-    align-items: start;
-  }
-
-  @media (min-width: 480px)  { .sfm-grid-wrap { grid-template-columns: repeat(4, 1fr); } }
-  @media (min-width: 640px)  { .sfm-grid-wrap { grid-template-columns: repeat(5, 1fr); } }
-  @media (min-width: 900px)  { .sfm-grid-wrap { grid-template-columns: repeat(6, 1fr); } }
-  @media (min-width: 1280px) { .sfm-grid-wrap { grid-template-columns: repeat(8, 1fr); } }
-  @media (min-width: 1600px) { .sfm-grid-wrap { grid-template-columns: repeat(10, 1fr); } }
-
-  /* ── Card ────────────────────────────────────── */
-  .sfm-card {
-    display: flex;
-    flex-direction: column;
-    gap: 0;
-    text-decoration: none;
-    color: inherit;
-    border-radius: 0.5rem;
-    overflow: hidden;
-    background: rgb(24 24 28);
-    border: 1px solid rgba(39, 39, 42, 0.8);
-    transition: border-color 0.2s, transform 0.2s;
-  }
-
-  .sfm-card:hover {
-    border-color: rgba(30, 215, 96, 0.35);
-    transform: translateY(-2px);
-  }
-
-  .sfm-card--skeleton {
-    pointer-events: none;
-  }
-
-  /* ── Card image ──────────────────────────────── */
-  .sfm-card-img-wrap {
-    position: relative;
-    aspect-ratio: 1 / 1;
-    overflow: hidden;
-    background: rgb(30 30 34);
-  }
-
-  .sfm-card-img {
-    width: 100%;
-    height: 100%;
+    width: clamp(5rem, 14vw, 8rem);
+    height: auto;
+    aspect-ratio: 1;
     object-fit: cover;
     display: block;
-    transition: transform 0.35s ease;
+    background: var(--color-rule);
   }
 
-  .sfm-card--skeleton .sfm-card-img {
-    height: 100%;
-    width: 100%;
+  .sfm-head-text {
+    flex: 1 1 18rem;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
   }
 
-  .sfm-card:hover .sfm-card-img {
-    transform: scale(1.04);
+  .sfm-name {
+    font-size: clamp(2.75rem, 8vw, 6.5rem);
   }
 
-  .sfm-card-img--round {
-    border-radius: 0;
+  .sfm-profile-link {
+    color: var(--color-paper);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.18em;
   }
 
-  .sfm-rank {
-    position: absolute;
-    bottom: 0.35rem;
-    left: 0.35rem;
-    font-size: 0.65rem;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    color: #fff;
-    background: rgba(0, 0, 0, 0.62);
-    backdrop-filter: blur(4px);
-    border-radius: 4px;
-    padding: 0.1rem 0.35rem;
-    line-height: 1.4;
+  .sfm-profile-link:hover {
+    text-decoration-color: var(--color-marker);
   }
 
-  /* ── Card body ───────────────────────────────── */
-  .sfm-card-body {
-    padding: 0.55rem 0.6rem 0.6rem;
+  /* Spotify green, only on the service's name. */
+  .brand-statsfm {
+    color: #1ed760;
+  }
+
+  /* ── Controls: two short rows of words ───────── */
+  .sfm-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 2.5rem;
+    padding: 0.5rem 0;
+    margin-bottom: 1.5rem;
+    border-top: 1px solid var(--color-rule);
+    border-bottom: 1px solid var(--color-rule);
+    background: var(--color-ink);
+  }
+
+  @media (min-width: 48rem) {
+    .sfm-controls {
+      position: sticky;
+      top: 3.5rem;
+      z-index: 10;
+    }
+  }
+
+  .sfm-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 1rem;
+  }
+
+  .sfm-group-label {
+    margin-right: 0.25rem;
+  }
+
+  .sfm-option {
+    min-height: 2.75rem;
+    padding: 0 0.1rem;
+    border: 0;
+    background: transparent;
+    color: var(--color-muted);
+    font-family: var(--font-display);
+    font-size: 1.125rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    cursor: pointer;
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.3em;
+  }
+
+  .sfm-option:hover {
+    color: var(--color-paper);
+  }
+
+  .sfm-option[aria-pressed="true"] {
+    color: var(--color-paper);
+    text-decoration-color: var(--color-paper);
+  }
+
+  /* ── Compact index with artwork ──────────────── */
+  .sfm-row {
+    padding: 0;
+  }
+
+  .sfm-link {
+    display: grid;
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 1rem;
+    padding: 0.8rem 0;
+    color: var(--color-paper);
+    text-decoration: none;
+  }
+
+  .sfm-art {
+    display: block;
+    width: 3.5rem;
+    height: 3.5rem;
+    object-fit: cover;
+    background: var(--color-rule);
+  }
+
+  .sfm-body {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 0.15rem;
   }
 
-  .sfm-card-title {
-    font-size: 0.78rem;
-    font-weight: 600;
-    color: #e4e4e7;
-    white-space: nowrap;
+  .sfm-line {
+    flex-wrap: nowrap;
+  }
+
+  .sfm-link:hover .index-leader {
+    border-color: var(--color-marker);
+  }
+
+  .sfm-rank {
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    color: var(--color-faint);
+  }
+
+  .sfm-title {
+    min-width: 0;
+    font-size: clamp(1.15rem, 2vw, 1.5rem);
     overflow: hidden;
     text-overflow: ellipsis;
-    line-height: 1.3;
+    white-space: nowrap;
   }
 
-  .sfm-card-artist {
-    font-size: 0.72rem;
-    color: #71717a;
-    white-space: nowrap;
+  .sfm-desc {
+    display: block;
+    font-size: 0.9375rem;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
-
-  .sfm-card-meta {
-    display: flex;
-    gap: 0.5rem;
-    font-size: 0.68rem;
-    color: rgba(30, 215, 96, 0.75);
-    margin-top: 0.25rem;
-    flex-wrap: wrap;
-  }
-
-  /* ── Skeleton ────────────────────────────────── */
-  .skeleton {
-    background: linear-gradient(
-      110deg,
-      rgba(39, 39, 42, 0.9) 8%,
-      rgba(63, 63, 70, 0.6) 18%,
-      rgba(39, 39, 42, 0.9) 33%
-    );
-    background-size: 200% 100%;
-    animation: sfm-shine 1.4s linear infinite;
-    border-radius: 3px;
-  }
-
-  .sfm-skel-title {
-    height: 0.7rem;
-    width: 80%;
-    margin-bottom: 0.3rem;
-  }
-
-  .sfm-skel-meta {
-    height: 0.6rem;
-    width: 55%;
-  }
-
-  @keyframes sfm-shine {
-    to { background-position-x: -200%; }
-  }
-
-  /* ── Scrollbar (scoped via page bg) ──────────── */
-  .sfm-page ::-webkit-scrollbar       { width: 5px; }
-  .sfm-page ::-webkit-scrollbar-track { background: transparent; }
-  .sfm-page ::-webkit-scrollbar-thumb { background: rgba(30, 215, 96, 0.25); border-radius: 99px; }
-  .sfm-page ::-webkit-scrollbar-thumb:hover { background: rgba(30, 215, 96, 0.5); }
 </style>

@@ -1,0 +1,87 @@
+{
+  "lanyard": {
+    "seoTitle": "{name} on Discord",
+    "seoTitleFallback": "Discord presence",
+    "avatarAlt": "{name}'s Discord avatar",
+    "statusOn": "{status} on {discord}",
+    "status": {
+      "online": "online",
+      "idle": "idle",
+      "dnd": "do not disturb",
+      "offline": "offline"
+    },
+    "platform": {
+      "desktop": "desktop",
+      "mobile": "mobile",
+      "web": "web"
+    },
+    "hideCard": "hide profile card",
+    "showCard": "show profile card",
+    "rightNow": "right now",
+    "activity": {
+      "playing": "playing",
+      "streaming": "streaming",
+      "listening": "listening to",
+      "watching": "watching",
+      "competing": "competing in",
+      "hang": "right now, I'm"
+    },
+    "hang": {
+      "eating": "Grubbin",
+      "gaming": "GAMING",
+      "chilling": "Chilling",
+      "focusing": "In the zone",
+      "brb": "Gonna BRB",
+      "inTransit": "Wandering IRL",
+      "watching": "Watchin' stuff"
+    },
+    "elapsed": "{time} elapsed",
+    "left": "{time} left",
+    "idle": "not doing anything right now.",
+    "emptyTitle": "no one here",
+    "emptyLede": "Lanyard doesn't know this Discord account, or it didn't answer.",
+    "emptyHint": "it only tracks people who've joined {server}.",
+    "emptyServer": "its Discord server",
+    "backHome": "back home"
+  },
+  "statsfm": {
+    "seoTitle": "{name}'s better stats.fm stats",
+    "seoTitleNotFound": "User not found",
+    "seoDescription": "View {name}'s weight based stats.fm stats!",
+    "range": {
+      "today": "today",
+      "weeks": "4 weeks",
+      "months": "6 months",
+      "lifetime": "lifetime"
+    },
+    "stat": {
+      "genres": "genres",
+      "tracks": "tracks",
+      "artists": "artists",
+      "albums": "albums"
+    },
+    "context": {
+      "today": "top {stats} from today",
+      "weeks": "top {stats} from the past 4 weeks",
+      "months": "top {stats} from the past 6 months",
+      "lifetime": "top {stats}, all time"
+    },
+    "rankedBy": "{context}, ranked by plays and listening time · {profile}",
+    "profileLink": "{brand} profile",
+    "avatarAlt": "{name}'s profile picture",
+    "showGroup": "What to show",
+    "showLabel": "show",
+    "rangeGroup": "Time range",
+    "rangeLabel": "over",
+    "genresSoon": "genres aren't built yet.",
+    "loading": "loading…",
+    "error": "stats.fm didn't answer. try another range, or come back in a bit.",
+    "empty": "nothing played in this range.",
+    "plays": "{n} play | {n} plays",
+    "minutes": "{n} minute | {n} minutes",
+    "unknown": "Unknown",
+    "notFoundTitle": "no one here",
+    "notFoundLede": "stats.fm doesn't have a user at this address.",
+    "backHome": "back home"
+  }
+}

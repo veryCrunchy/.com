@@ -1,395 +1,456 @@
 <script setup lang="ts">
-  import { computed } from "vue";
+  import { computed, onMounted, ref } from "vue";
+
+  import type { CmsPhotoset, CmsPhotoSummary } from "~/types/directus";
 
   const route = useRoute();
   const slug = computed(() => String(route.params.slug || ""));
+  const { t } = useI18n();
+  const { formatDate, intlLocale } = useLocaleDate();
 
-  const emptyPhotoset = {
-    id: 0,
-    slug: "",
-    title: "",
-    description: "",
-    publishedAt: null,
-    tags: [],
-    coverImage: null,
-    photoCount: 0,
-    photos: [],
-  };
-
-  const { data, pending } = await useAsyncData(
+  const { data, error } = await useAsyncData(
     () => `cms-photoset-${slug.value}`,
-    () => $fetch(`/api/cms/photosets/${slug.value}`),
-    {
-      lazy: true,
-      default: () => ({ photoset: emptyPhotoset }),
-    }
+    () => $fetch<{ photoset: CmsPhotoset | null }>(`/api/cms/photosets/${slug.value}`)
   );
 
-  const photoset = computed(() => data.value.photoset || emptyPhotoset);
-  const isLoading = computed(() => pending.value && !photoset.value.id);
+  // An unknown slug used to render an empty shell with a 200. Serve a real error page instead.
+  if (error.value || !data.value?.photoset) {
+    const statusCode = error.value?.statusCode && error.value.statusCode !== 404 ? error.value.statusCode : 404;
 
-  const earliestDate = computed(() => {
-    const values = photoset.value.photos
-      .map((photo: { takenAt: string | null; publishedAt: string | null }) => photo.takenAt || photo.publishedAt)
-      .filter((value): value is string => Boolean(value))
-      .sort((left, right) => new Date(left).getTime() - new Date(right).getTime());
+    throw createError({
+      statusCode,
+      statusMessage: statusCode === 404 ? t("set.notFound") : t("set.loadFailed"),
+      fatal: true,
+    });
+  }
 
-    return values[0] || photoset.value.publishedAt || null;
-  });
-
-  const portraitCount = computed(
-    () =>
-      photoset.value.photos.filter(
-        (photo: { image: { width: number | null; height: number | null } | null }) =>
-          photo.image?.width && photo.image?.height && photo.image.height > photo.image.width
-      ).length
-  );
+  const photoset = computed(() => data.value!.photoset!);
+  const photos = computed(() => photoset.value.photos);
 
   useSeoMeta({
-    title: computed(() => `${photoset.value.title || "Photoset"} | Sets | veryCrunchy`),
-    description: computed(
-      () => photoset.value.description || "A photoset from veryCrunchy."
-    ),
-    ogTitle: computed(() => photoset.value.title || "Photoset"),
+    title: computed(() => `${photoset.value.title || t("set.fallbackTitle")} | ${t("set.seoSection")} | veryCrunchy`),
+    description: computed(() => photoset.value.description || t("set.seoDescription")),
+    ogTitle: computed(() => photoset.value.title || t("set.fallbackTitle")),
     ogDescription: computed(() => photoset.value.description || ""),
     ogImage: computed(() => photoset.value.coverImage?.url || photoset.value.photos?.[0]?.image?.url || ""),
   });
 
-  function formatDate(value: string | null) {
-    if (!value) return "Undated";
-    return new Intl.DateTimeFormat("en", { dateStyle: "long" }).format(new Date(value));
+  // ── Dates, pinned to one timezone so server and browser agree ──
+  // Directus stores capture times as real UTC timestamps; show them in Amsterdam time
+  // (useLocaleDate pins the zone and follows the visitor's language).
+  const DAY_OPTIONS: Intl.DateTimeFormatOptions = { day: "numeric", month: "long", year: "numeric" };
+
+  function formatDay(value: string | null) {
+    return value ? formatDate(value, DAY_OPTIONS) : "";
   }
+
+  function formatTime(value: string | null) {
+    return value ? formatDate(value, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : "";
+  }
+
+  const dateRange = computed(() => {
+    const times = photos.value
+      .map((photo) => photo.takenAt || photo.publishedAt)
+      .filter((value): value is string => Boolean(value))
+      .map((value) => new Date(value).getTime())
+      .sort((left, right) => left - right);
+
+    const first = times[0];
+    const last = times[times.length - 1];
+
+    if (first === undefined || last === undefined) {
+      return formatDay(photoset.value.publishedAt);
+    }
+
+    // formatRange collapses shared parts: "10–13 April 2026", or one date when both fall on the same day.
+    // useLocaleDate has no range helper, so build the same formatter for the active locale here.
+    return new Intl.DateTimeFormat(intlLocale.value, { ...DAY_OPTIONS, timeZone: "Europe/Amsterdam" }).formatRange(
+      new Date(first),
+      new Date(last)
+    );
+  });
+
+  function city(photo: CmsPhotoSummary) {
+    return photo.locationMeta?.city || photo.location?.split(",")[0]?.trim() || "";
+  }
+
+  const places = computed(() => {
+    const unique = Array.from(new Set(photos.value.map(city).filter(Boolean)));
+    return unique.length > 3 ? t("photos.andMore", { places: unique.slice(0, 3).join(", ") }) : unique.join(", ");
+  });
+
+  const metaLine = computed(() => {
+    const count = photos.value.length;
+
+    return [t("photos.photoCount", count), places.value, dateRange.value]
+      .filter(Boolean)
+      .join(" · ")
+      .toLowerCase();
+  });
+
+  // ── Contact-sheet layout ──
+  // Frames keep their own aspect ratio. On wide screens each sits on a 12-column sheet:
+  // landscapes span 7, portraits 4. Rows are filled in order, a leftover column becomes a gap
+  // between frames, and rows with spare room alternate between hugging the left and right edge.
+  const COLUMNS = 12;
+
+  function ratioOf(photo: CmsPhotoSummary) {
+    const width = photo.image?.width;
+    const height = photo.image?.height;
+    return width && height ? width / height : 3 / 2;
+  }
+
+  function orientationOf(photo: CmsPhotoSummary) {
+    const ratio = ratioOf(photo);
+    if (ratio > 1.1) return "landscape";
+    if (ratio < 0.9) return "portrait";
+    return "square";
+  }
+
+  const SPANS = { landscape: 7, square: 5, portrait: 4 } as const;
+
+  const frames = computed(() => {
+    const items = photos.value.map((photo, index) => {
+      const orientation = orientationOf(photo);
+      return {
+        photo,
+        index,
+        orientation,
+        span: SPANS[orientation],
+        aspectRatio: photo.image?.width && photo.image?.height ? `${photo.image.width} / ${photo.image.height}` : "3 / 2",
+        motionReady: photo.hasMotion && photo.motionFrames.some((frame) => frame.image),
+        column: 1,
+        row: 1,
+        offset: false,
+      };
+    });
+
+    const rows: (typeof items)[] = [];
+    let current: typeof items = [];
+    let used = 0;
+
+    for (const item of items) {
+      if (current.length && used + item.span > COLUMNS) {
+        rows.push(current);
+        current = [];
+        used = 0;
+      }
+      used += item.span;
+      current.push(item);
+    }
+    if (current.length) rows.push(current);
+
+    rows.forEach((row, rowIndex) => {
+      const total = row.reduce((sum, item) => sum + item.span, 0);
+      const leftover = COLUMNS - total;
+      const gap = row.length > 1 && leftover >= row.length - 1 ? 1 : 0;
+      const spare = leftover - gap * (row.length - 1);
+      let column = 1 + (rowIndex % 2 === 1 ? spare : 0);
+
+      row.forEach((item, position) => {
+        item.column = column;
+        item.row = rowIndex + 1;
+        item.offset = position > 0;
+        column += item.span + gap;
+      });
+    });
+
+    return items;
+  });
+
+  function frameSizes(orientation: string) {
+    if (orientation === "landscape") return "(min-width: 77.5rem) 42rem, (min-width: 48rem) 56vw, 100vw";
+    if (orientation === "square") return "(min-width: 77.5rem) 31rem, (min-width: 48rem) 40vw, 86vw";
+    return "(min-width: 77.5rem) 24rem, (min-width: 48rem) 32vw, 78vw";
+  }
+
+  const frameNumber = (index: number) => String(index + 1).padStart(2, "0");
+  const photoHref = (photo: CmsPhotoSummary) => `/photos/${photo.slug}?from=${photoset.value.slug}`;
+
+  // ── Viewer: one modal for the whole roll, so arrow keys step through the frames ──
+  const viewerOpen = ref(false);
+  const viewerIndex = ref(0);
+  const viewerMode = ref<"still" | "motion">("still");
+
+  const viewerGallery = computed(() =>
+    photos.value.map((photo) => ({
+      key: String(photo.id),
+      label: photo.title,
+      description: photo.description,
+      image: photo.image,
+      motionFrames: photo.motionFrames,
+    }))
+  );
+
+  function openViewer(index: number, mode: "still" | "motion" = "still") {
+    viewerIndex.value = index;
+    viewerMode.value = mode;
+    viewerOpen.value = true;
+  }
+
+  // Motion frames play on hover, unless the visitor asked for less motion.
+  const reduceMotion = ref(true);
+  onMounted(() => {
+    reduceMotion.value = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  });
 </script>
 
 <template>
-  <main class="set-page">
-    <section
-      class="set-shell"
-      data-directus-collection="photosets"
-      :data-directus-item="photoset.id"
-    >
-      <NuxtLink to="/photos" class="set-back">← Photos</NuxtLink>
+  <main
+    class="page photoset"
+    data-directus-collection="photosets"
+    :data-directus-item="photoset.id"
+  >
+    <header class="roll-head">
+      <p class="label roll-crumb"><NuxtLink to="/photos">{{ t("set.crumbPhotos") }}</NuxtLink> / {{ t("set.crumbSets") }}</p>
+      <h1 class="page-title" data-directus-field="title">{{ photoset.title }}</h1>
+      <p class="section-meta roll-meta">{{ metaLine }}</p>
+      <p v-if="photoset.description" class="prose roll-description" data-directus-field="description">
+        {{ photoset.description }}
+      </p>
+    </header>
 
-      <div v-if="isLoading" class="set-skeleton" aria-live="polite">
-        <div class="set-head">
-          <div>
-            <div class="set-skeleton-block set-skeleton-kicker" />
-            <div class="set-skeleton-block set-skeleton-title" />
-            <div class="set-skeleton-block set-skeleton-line" />
-            <div class="set-skeleton-block set-skeleton-line set-skeleton-line-short" />
-          </div>
-          <div class="set-meta">
-            <div class="set-skeleton-card">
-              <div class="set-skeleton-block set-skeleton-label" />
-              <div class="set-skeleton-block set-skeleton-value" />
-            </div>
-            <div class="set-skeleton-card">
-              <div class="set-skeleton-block set-skeleton-label" />
-              <div class="set-skeleton-block set-skeleton-value" />
-            </div>
-          </div>
-        </div>
-        <div class="set-grid">
-          <article v-for="index in 4" :key="index" class="set-photo set-photo-skeleton" aria-hidden="true">
-            <div class="set-skeleton-block set-skeleton-image" />
-            <div class="set-photo-caption">
-              <div class="set-skeleton-block set-skeleton-line" />
-            </div>
-          </article>
-        </div>
-      </div>
-
-      <template v-else>
-        <header class="set-head">
-          <div>
-            <span class="set-kicker">Photoset</span>
-            <h1 data-directus-field="title">{{ photoset.title }}</h1>
-            <p v-if="photoset.description" class="set-description" data-directus-field="description">
-              {{ photoset.description }}
-            </p>
-          </div>
-          <div class="set-meta">
-            <div>
-              <span class="set-meta-label">Published</span>
-              <strong data-directus-field="published_at">{{ formatDate(photoset.publishedAt) }}</strong>
-            </div>
-            <div>
-              <span class="set-meta-label">Photos</span>
-              <strong>{{ photoset.photos.length }}</strong>
-            </div>
-            <div>
-              <span class="set-meta-label">First Capture</span>
-              <strong>{{ formatDate(earliestDate) }}</strong>
-            </div>
-            <div>
-              <span class="set-meta-label">Portrait Frames</span>
-              <strong>{{ portraitCount }}</strong>
-            </div>
-          </div>
-        </header>
-
-        <div v-if="photoset.photos.length" class="set-grid" data-directus-field="photos">
-          <article
-            v-for="photo in photoset.photos"
-            :key="photo.id"
-            class="set-photo"
+    <ol v-if="frames.length" class="sheet" data-directus-field="photos">
+      <li
+        v-for="frame in frames"
+        :key="frame.photo.id"
+        class="frame"
+        :class="[
+          `frame--${frame.orientation}`,
+          { 'frame--offset': frame.offset, 'frame--end': frame.index % 2 === 1 },
+        ]"
+        :style="{ '--col': frame.column, '--span': frame.span, '--row': frame.row }"
+      >
+        <figure class="frame-figure">
+          <button
+            type="button"
+            class="frame-open"
+            :style="{ aspectRatio: frame.aspectRatio }"
+            :aria-label="t('photos.openInViewer', { title: frame.photo.title })"
+            data-cursor="photo"
+            @click="openViewer(frame.index)"
           >
-            <div class="set-photo-frame">
-              <InteractivePhotoSurface
-                :photo="photo"
-                aspect-ratio="4 / 3"
-                fit="cover"
-                :detail-href="`/photos/${photo.slug}?from=${photoset.slug}`"
-              />
-            </div>
-            <div class="set-photo-caption">
-              <NuxtLink :to="`/photos/${photo.slug}?from=${photoset.slug}`" class="set-photo-title">
-                <span>{{ photo.title }}</span>
-              </NuxtLink>
-              <span v-if="photo.hasMotion" class="set-photo-camera">Motion {{ photo.motionFrameCount }}</span>
-              <span v-else-if="photo.camera" class="set-photo-camera">{{ photo.camera }}</span>
-            </div>
-          </article>
-        </div>
+            <MotionPhotoPlayer
+              v-if="frame.motionReady && frame.photo.image"
+              :final-image="frame.photo.image"
+              :motion-frames="frame.photo.motionFrames"
+              :alt="frame.photo.image.alt || frame.photo.title"
+              :autoplay="false"
+              :play-on-hover="!reduceMotion"
+              :show-overlay-controls="false"
+              fit="cover"
+              source-kind="full"
+            />
+            <PhotoAsset
+              v-else-if="frame.photo.image"
+              :src="frame.photo.image.url"
+              :srcset="frame.photo.image.srcset"
+              :sizes="frameSizes(frame.orientation)"
+              :fallback-src="frame.photo.image.fallbackUrl"
+              :alt="frame.photo.image.alt || frame.photo.title"
+              :aspect-ratio="frame.aspectRatio"
+              :loading="frame.index < 2 ? 'eager' : 'lazy'"
+              :fetchpriority="frame.index === 0 ? 'high' : 'auto'"
+            />
+          </button>
 
-        <div v-if="photoset.tags.length" class="set-tags">
-          <span v-for="tag in photoset.tags" :key="tag">{{ tag }}</span>
-        </div>
-      </template>
-    </section>
+          <figcaption class="caption frame-caption">
+            <NuxtLink :to="photoHref(frame.photo)" class="frame-link">
+              {{ t("photos.frameCaption", { number: frameNumber(frame.index), title: frame.photo.title }) }}
+            </NuxtLink>
+            <span v-if="frame.photo.takenAt" class="frame-time">{{ formatTime(frame.photo.takenAt) }}</span>
+            <button
+              v-if="frame.motionReady"
+              type="button"
+              class="frame-motion"
+              @click="openViewer(frame.index, 'motion')"
+            >
+              {{ t("photos.playMotion", { count: frame.photo.motionFrameCount }) }}
+            </button>
+          </figcaption>
+        </figure>
+      </li>
+    </ol>
+
+    <p v-else class="section-meta">{{ t("set.empty") }}</p>
+
+    <footer class="roll-end">
+      <hr class="rule" />
+      <p class="label roll-end-meta">
+        <template v-if="photoset.tags.length">{{ t("set.tagged", { tags: photoset.tags.join(", ") }) }} · </template>
+        <i18n-t keypath="set.published" scope="global">
+          <template #date><span data-directus-field="published_at">{{ formatDay(photoset.publishedAt).toLowerCase() || t("photos.undated") }}</span></template>
+        </i18n-t>
+      </p>
+      <i18n-t keypath="set.end" tag="p" class="roll-end-text" scope="global">
+        <template #link><NuxtLink to="/photos">{{ t("photos.allPhotos") }}</NuxtLink></template>
+      </i18n-t>
+    </footer>
+
+    <ClientOnly>
+      <PhotoViewerModal
+        v-model:open="viewerOpen"
+        :gallery="viewerGallery"
+        :initial-index="viewerIndex"
+        :initial-mode="viewerMode"
+      />
+    </ClientOnly>
   </main>
 </template>
 
 <style scoped>
-  .set-page {
-    min-height: 100dvh;
-    padding: 6.75rem 1.25rem 4rem;
-    background:
-      radial-gradient(circle at top, rgba(16, 185, 129, 0.12), transparent 36%),
-      linear-gradient(180deg, #040607 0%, #0a0c10 100%);
-    color: #e2e8f0;
-  }
-
-  .set-shell {
-    width: min(100%, 72rem);
-    margin: 0 auto;
-  }
-
-  .set-back {
-    display: inline-flex;
-    font-size: 0.78rem;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: #94a3b8;
-  }
-
-  .set-back:hover {
-    color: #e2e8f0;
-  }
-
-  .set-head {
-    display: grid;
-    gap: 1.2rem;
-    margin-top: 1.4rem;
-  }
-
-  .set-kicker {
-    display: inline-flex;
-    font-size: 0.72rem;
-    font-weight: 600;
-    letter-spacing: 0.18em;
-    text-transform: uppercase;
-    color: #86efac;
-  }
-
-  .set-head h1 {
-    margin-top: 0.7rem;
-    font-family: "Syne", sans-serif;
-    font-size: clamp(2.6rem, 5vw, 4.4rem);
-    line-height: 0.96;
-    letter-spacing: -0.05em;
-    color: #f8fafc;
-  }
-
-  .set-description {
-    max-width: 42rem;
-    margin-top: 1rem;
-    line-height: 1.85;
-    color: #cbd5e1;
-  }
-
-  .set-meta {
-    display: grid;
-    gap: 0.8rem;
-    align-content: start;
-  }
-
-  .set-meta div,
-  .set-skeleton-card {
-    padding: 0.95rem 1rem;
-    border-radius: 1rem;
-    border: 1px solid rgba(74, 222, 128, 0.16);
-    background: rgba(8, 15, 10, 0.9);
-  }
-
-  .set-meta-label {
-    display: block;
-    font-size: 0.72rem;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: #86efac;
-    margin-bottom: 0.35rem;
-  }
-
-  .set-meta strong {
-    color: #f0fdf4;
-    font-weight: 500;
-  }
-
-  .set-grid {
-    display: grid;
-    gap: 1rem;
-    margin-top: 2rem;
-    grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
-  }
-
-  .set-photo {
-    overflow: hidden;
-    border-radius: 1.2rem;
-    border: 1px solid rgba(148, 163, 184, 0.14);
-    background: rgba(8, 15, 10, 0.9);
-    transition: transform 0.18s ease, border-color 0.18s ease;
-  }
-
-  .set-photo:hover {
-    transform: translateY(-3px);
-    border-color: rgba(134, 239, 172, 0.34);
-  }
-
-  .set-photo-frame {
-    overflow: hidden;
-    background: rgba(15, 23, 42, 0.5);
-  }
-
-  .set-photo-caption {
+  /* ── Head ──────────────────────────────────────── */
+  .roll-head {
     display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 0.5rem;
-    padding: 0.75rem 0.85rem 0.85rem;
+    flex-direction: column;
+    gap: 1.25rem;
+    padding-bottom: clamp(3rem, 6vw, 5rem);
   }
 
-  .set-photo-caption span {
-    font-size: 0.85rem;
-    font-weight: 500;
-    color: #f0fdf4;
+  .roll-crumb a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
   }
 
-  .set-photo-title:hover span {
-    color: #86efac;
+  .roll-crumb {
+    margin-bottom: -0.5rem;
   }
 
-  .set-photo-camera {
-    font-size: 0.7rem !important;
-    color: #64748b !important;
-    font-weight: 400 !important;
-    white-space: nowrap;
+  .roll-meta {
+    margin-top: 0.5rem;
   }
 
-  .set-tags {
+  .roll-description {
+    margin: 0;
+  }
+
+  /* ── Contact sheet ─────────────────────────────── */
+  .sheet {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2.5rem;
+  }
+
+  .frame-figure {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .frame-open {
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: zoom-in;
+  }
+
+  .frame-open :deep(.photo-asset),
+  .frame-open :deep(.motion-photo-player) {
+    width: 100%;
+    height: 100%;
+  }
+
+  /* Phones: one column, every frame full width. */
+
+  .frame-caption {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.55rem;
-    margin-top: 1.5rem;
+    align-items: baseline;
+    gap: 0 0.9rem;
   }
 
-  .set-tags span {
-    border-radius: 999px;
-    border: 1px solid rgba(74, 222, 128, 0.22);
-    background: rgba(34, 197, 94, 0.12);
-    color: #d1fae5;
-    padding: 0.3rem 0.68rem;
-    font-size: 0.75rem;
+  .frame-link,
+  .frame-motion {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    color: var(--color-muted);
+    text-decoration: none;
   }
 
-  .set-skeleton-block {
-    border-radius: 0.95rem;
-    background:
-      linear-gradient(110deg, rgba(148, 163, 184, 0.08) 8%, rgba(148, 163, 184, 0.18) 18%, rgba(148, 163, 184, 0.08) 33%);
-    background-size: 200% 100%;
-    animation: set-page-shimmer 1.35s linear infinite;
+  .frame-link {
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
-  .set-skeleton-kicker {
-    width: 8rem;
-    height: 0.85rem;
+  .frame-link:hover,
+  .frame-motion:hover {
+    color: var(--color-paper);
   }
 
-  .set-skeleton-title {
-    margin-top: 0.8rem;
-    width: 60%;
-    height: 3rem;
+  .frame-time {
+    color: var(--color-faint);
   }
 
-  .set-skeleton-line {
-    margin-top: 0.9rem;
-    width: 100%;
-    height: 1rem;
+  .frame-motion {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    text-transform: inherit;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+    cursor: pointer;
   }
 
-  .set-skeleton-line-short {
-    width: 76%;
+  .frame-motion:hover {
+    text-decoration-color: var(--color-marker);
   }
 
-  .set-skeleton-label {
-    width: 50%;
-    height: 0.8rem;
-  }
-
-  .set-skeleton-value {
-    margin-top: 0.7rem;
-    width: 72%;
-    height: 1.1rem;
-  }
-
-  .set-skeleton-image {
-    width: 100%;
-    aspect-ratio: 4 / 3;
-  }
-
-  @keyframes set-page-shimmer {
-    from {
-      background-position: 200% 0;
+  @media (min-width: 48rem) {
+    .sheet {
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: clamp(2.5rem, 5vw, 4.5rem) 1.5rem;
+      align-items: start;
     }
 
-    to {
-      background-position: -200% 0;
-    }
-  }
-
-  @media (min-width: 980px) {
-    .set-page {
-      padding-inline: 2rem;
+    .frame {
+      grid-column: var(--col) / span var(--span);
+      grid-row: var(--row);
     }
 
-    .set-head {
-      grid-template-columns: minmax(0, 1.3fr) minmax(14rem, 0.7fr);
-      align-items: end;
+    .frame--portrait,
+    .frame--square {
+      width: auto;
+    }
+
+    .frame--portrait.frame--end,
+    .frame--square.frame--end {
+      justify-self: stretch;
+    }
+
+    /* The second and third frame in a row drop a little, like prints laid on a table. */
+    .frame--offset {
+      margin-top: clamp(2rem, 7vw, 6rem);
     }
   }
 
-  @media (max-width: 540px) {
-    .set-page {
-      padding: 5.5rem 1rem 3rem;
-    }
+  /* ── End of roll ───────────────────────────────── */
+  .roll-end {
+    margin-top: clamp(4rem, 8vw, 6.5rem);
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
 
-    .set-grid {
-      grid-template-columns: 1fr;
-      gap: 0.75rem;
-    }
+  .roll-end-meta {
+    padding-top: 0.25rem;
+  }
 
-    .set-photo {
-      border-radius: 0.85rem;
-    }
+  .roll-end-text {
+    margin: 0;
+    max-width: 40ch;
+    font-size: clamp(1.25rem, 2vw, 1.6rem);
+    font-weight: 500;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
   }
 </style>

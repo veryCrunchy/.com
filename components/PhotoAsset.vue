@@ -111,17 +111,14 @@ import type { ComponentPublicInstance } from "vue";
     overflow: hidden;
     width: 100%;
     height: 100%;
-    background:
-      linear-gradient(145deg, rgba(10, 14, 18, 0.94), rgba(17, 24, 39, 0.82));
+    background: var(--color-ink-raised);
   }
 
   .photo-asset-skeleton {
     position: absolute;
     inset: 0;
-    background:
-      linear-gradient(110deg, rgba(148, 163, 184, 0.05) 8%, rgba(148, 163, 184, 0.17) 18%, rgba(148, 163, 184, 0.05) 33%),
-      radial-gradient(circle at top left, rgba(34, 197, 94, 0.13), transparent 42%);
-    background-size: 200% 100%, auto;
+    background: linear-gradient(110deg, rgba(236, 232, 225, 0.02) 8%, rgba(236, 232, 225, 0.07) 18%, rgba(236, 232, 225, 0.02) 33%);
+    background-size: 200% 100%;
     animation: photo-asset-shimmer 1.35s linear infinite;
     transition: opacity 0.3s ease;
   }

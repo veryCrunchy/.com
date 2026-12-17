@@ -3,6 +3,8 @@
 
   const route = useRoute();
   const slug = computed(() => String(route.params.slug || ""));
+  const { t } = useI18n();
+  const { formatDate } = useLocaleDate();
 
   const emptyPhoto = {
     id: "",
@@ -28,7 +30,7 @@
     shots: [],
   };
 
-  const { data, pending } = await useAsyncData(
+  const { data, pending, error, status } = await useAsyncData(
     () => `cms-photo-${slug.value}`,
     () => $fetch(`/api/cms/photos/${slug.value}`),
     {
@@ -39,10 +41,43 @@
 
   const photo = computed(() => data.value.photo || emptyPhoto);
 
+  // ─── Unknown slug → a real 404 instead of an empty 200 page ───────────────
+  function notFoundError() {
+    return createError({ statusCode: 404, statusMessage: t("photo.notFound"), fatal: true });
+  }
+
+  // An unknown slug is a 404; anything else (e.g. Directus down) keeps its own status.
+  function loadFailure() {
+    // A lazy fetch on client navigation is still "idle" during setup; only judge a settled fetch.
+    if (status.value !== "success" && status.value !== "error") return null;
+    if (error.value) {
+      return error.value.statusCode === 404
+        ? notFoundError()
+        : createError({ statusCode: error.value.statusCode || 502, statusMessage: t("photo.loadFailed"), fatal: true });
+    }
+    return data.value?.photo?.id ? null : notFoundError();
+  }
+
+  // On the server (and on a hydrating first load) the fetch has settled here.
+  const initialFailure = loadFailure();
+  if (initialFailure) {
+    throw initialFailure;
+  }
+
+  // Lazy client-side navigation settles later.
+  if (import.meta.client) {
+    watch(status, () => {
+      const failure = loadFailure();
+      if (failure) {
+        showError(failure);
+      }
+    });
+  }
+
   const fromSet = computed(() => String(route.query.from || ""));
 
   const { data: setCtxData, pending: setPending } = await useAsyncData(
-    () => (fromSet.value ? `cms-photoset-${fromSet.value}` : "__no-set-ctx__"),
+    () => (fromSet.value ? `cms-photo-set-context-${fromSet.value}` : "__no-set-ctx__"),
     async () => {
       if (!fromSet.value) return null;
       return $fetch(`/api/cms/photosets/${fromSet.value}`);
@@ -79,17 +114,17 @@
     const width = activeStill.value?.image?.width;
     const height = activeStill.value?.image?.height;
 
-    if (!width || !height) return "Resolution pending";
-    return `${width.toLocaleString()} × ${height.toLocaleString()}`;
+    if (!width || !height) return null;
+    return `${width} × ${height}`;
   });
 
   const orientationLabel = computed(() => {
     const width = activeStill.value?.image?.width;
     const height = activeStill.value?.image?.height;
 
-    if (!width || !height) return "Unknown format";
-    if (width === height) return "Square frame";
-    return width > height ? "Landscape frame" : "Portrait frame";
+    if (!width || !height) return null;
+    if (width === height) return t("photo.orientation.square");
+    return t(width > height ? "photo.orientation.landscape" : "photo.orientation.portrait");
   });
 
   const imageRatio = computed(() => {
@@ -102,6 +137,9 @@
 
     return width / height;
   });
+
+  /** Portrait frames sit beside the text on wide screens; landscapes run full width. */
+  const isUpright = computed(() => (imageRatio.value ?? 1) < 1);
 
   const frameStyle = computed(() => {
     const width = activeStill.value?.image?.width;
@@ -128,30 +166,11 @@
     return locationMeta?.title || photo.value.location || null;
   });
 
-  const sequenceLabel = computed(() => {
-    if (!photo.value.hasMotion) {
-      return "Single frame";
-    }
-
-    const count = photo.value.motionFrameCount || 0;
-    return `Moment sequence · ${count} motion frame${count !== 1 ? "s" : ""}`;
-  });
-
-  const shotLabel = computed(() => {
-    const count = photo.value.shotCount || 0;
-
-    if (!count) {
-      return null;
-    }
-
-    return `${count} shot${count !== 1 ? "s" : ""}`;
-  });
-
   const stillGallery = computed(() => {
     const primary = photo.value.image
       ? [{
           key: `primary-${photo.value.id || photo.value.slug}`,
-          label: "Main frame",
+          label: t("photo.mainFrame"),
           description: photo.value.description || null,
           role: "primary",
           image: photo.value.image,
@@ -161,7 +180,7 @@
 
     const shots = (photo.value.shots || []).map((shot, index) => ({
       key: `shot-${shot.id || index}`,
-      label: shot.title || `Shot ${index + 1}`,
+      label: shot.title || t("photo.shot", { number: index + 1 }),
       description: shot.description || null,
       role: shot.role || "alternate",
       image: shot.image,
@@ -170,6 +189,10 @@
 
     return [...primary, ...shots].filter((entry) => entry.image);
   });
+
+  const motionStrip = computed(() =>
+    (photo.value.motionFrames || []).filter((frame) => frame.image)
+  );
 
   const selectedStillIndex = ref(0);
 
@@ -203,680 +226,607 @@
   }
 
   useSeoMeta({
-    title: computed(() => `${photo.value.title || "Photo"} | Photos | veryCrunchy`),
+    title: computed(() => `${photo.value.title || t("photo.fallbackTitle")} | ${t("photo.seoSection")} | veryCrunchy`),
     description: computed(
-      () => photo.value.description || "Photography archive from veryCrunchy."
+      () => photo.value.description || t("photo.seoDescription")
     ),
-    ogTitle: computed(() => photo.value.title || "Photo"),
+    ogTitle: computed(() => photo.value.title || t("photo.fallbackTitle")),
     ogDescription: computed(
-      () => photo.value.description || "Photography archive from veryCrunchy."
+      () => photo.value.description || t("photo.seoDescription")
     ),
     ogImage: computed(() => photo.value.image?.url || ""),
   });
 
-  function formatDate(value: string | null) {
-    if (!value) return "Undated";
+  // Directus stores capture times as real UTC timestamps, so every date shows in Amsterdam time,
+  // pinned so server and browser render the same thing (useLocaleDate does both).
+  const capturedLabel = computed(() => {
+    if (photo.value.takenAt) {
+      const taken = photo.value.takenAt;
+      return `${formatDate(taken, { day: "numeric", month: "long", year: "numeric" })}, ${formatDate(taken, { hour: "2-digit", minute: "2-digit" })}`;
+    }
 
-    return new Intl.DateTimeFormat("en", {
-      dateStyle: "long",
-    }).format(new Date(value));
-  }
+    if (photo.value.publishedAt) {
+      return t("photo.posted", { date: formatDate(photo.value.publishedAt, { day: "numeric", month: "long", year: "numeric" }) });
+    }
+
+    return t("photos.undated");
+  });
+
+  const frameNumber = (value: number) => String(value).padStart(2, "0");
 </script>
 
 <template>
-  <main class="photo-entry-page">
-    <section class="photo-entry-shell">
-      <div class="photo-entry-topbar">
-        <NuxtLink to="/photos" class="photo-entry-back">← Photos</NuxtLink>
-        <nav v-if="setContext" class="photo-entry-set-nav">
-          <NuxtLink
-            v-if="prevInSet"
-            :to="`/photos/${prevInSet.slug}?from=${fromSet}`"
-            :title="prevInSet.title"
-            class="set-nav-arrow"
-          >←</NuxtLink>
-          <span v-else class="set-nav-gap" />
-          <NuxtLink :to="`/photosets/${setContext.slug}`" class="set-nav-pill">
-            {{ setContext.title }}<span class="set-nav-count"> · {{ photoIndexInSet + 1 }} / {{ setContext.photos.length }}</span>
-          </NuxtLink>
-          <NuxtLink
-            v-if="nextInSet"
-            :to="`/photos/${nextInSet.slug}?from=${fromSet}`"
-            :title="nextInSet.title"
-            class="set-nav-arrow"
-          >→</NuxtLink>
-          <span v-else class="set-nav-gap" />
-        </nav>
-      </div>
+  <main class="page photo-page">
+    <nav class="photo-crumbs" :aria-label="t('photo.navLabel')">
+      <NuxtLink to="/photos" class="text-link">{{ t("photos.allPhotos") }}</NuxtLink>
+      <template v-if="setContext">
+        <span aria-hidden="true">/</span>
+        <NuxtLink :to="`/photosets/${setContext.slug}`" class="text-link">{{ setContext.title }}</NuxtLink>
+        <span v-if="photoIndexInSet >= 0" class="photo-crumbs-count">{{ t("photo.position", { current: photoIndexInSet + 1, total: setContext.photos.length }) }}</span>
+      </template>
+      <span v-else-if="setPending && fromSet" class="photo-crumbs-count">{{ t("photo.loadingSet") }}</span>
+    </nav>
 
-      <div v-if="isLoading" class="photo-entry-skeleton" aria-live="polite">
-        <div class="photo-entry-head photo-entry-head-skeleton">
-          <div class="photo-skeleton-block photo-skeleton-kicker" />
-          <div class="photo-skeleton-block photo-skeleton-title" />
-          <div class="photo-skeleton-block photo-skeleton-line" />
-          <div class="photo-skeleton-block photo-skeleton-line photo-skeleton-line-short" />
-        </div>
-        <div class="photo-entry-frame">
-          <div class="photo-skeleton-block photo-skeleton-frame" />
-        </div>
-      </div>
+    <div v-if="isLoading" class="photo-loading" aria-live="polite">
+      <div class="photo-loading-frame" />
+      <p class="section-meta">{{ t("photo.loading") }}</p>
+    </div>
 
-      <template v-else>
-        <header
-          class="photo-entry-head"
+    <template v-else>
+      <article class="photo-layout" :class="{ 'photo-layout--upright': isUpright }">
+        <figure class="photo-figure">
+          <div
+            v-if="activeStill?.image"
+            class="photo-frame"
+            :class="{ 'photo-frame--sized': Boolean(imageRatio) }"
+            :style="frameStyle"
+            data-directus-collection="photos"
+            :data-directus-item="photo.id"
+            :data-directus-field="activeStillIsPrimary ? 'image' : 'shots'"
+          >
+            <button
+              type="button"
+              class="photo-frame-open"
+              data-cursor="photo"
+              :aria-label="t('photo.openViewerLabel', { title: activeStill.isPrimary ? photo.title : activeStill.label })"
+              @click="openViewer('still')"
+            >
+            <MotionPhotoPlayer
+              v-if="photo.hasMotion && activeStillIsPrimary && photo.image"
+              :final-image="photo.image"
+              :motion-frames="photo.motionFrames"
+              :alt="photo.image.alt || photo.title"
+              :autoplay="false"
+              :play-on-hover="true"
+              :show-overlay-controls="false"
+              loading="eager"
+            />
+            <PhotoAsset
+              v-else
+              :src="activeStill.image?.url"
+              :srcset="activeStill.image?.srcset"
+              sizes="(min-width: 77.5rem) 70rem, 92vw"
+              :fallback-src="activeStill.image?.fallbackUrl"
+              :alt="activeStill.image?.alt || activeStill.label || photo.title"
+              :aspect-ratio="activeStill.image?.width && activeStill.image?.height ? `${activeStill.image.width} / ${activeStill.image.height}` : null"
+              fit="contain"
+              loading="eager"
+              fetchpriority="high"
+            />
+            </button>
+          </div>
+
+          <figcaption class="photo-actions">
+            <span v-if="!activeStillIsPrimary && activeStill" class="photo-actions-label">
+              {{ t("photos.frameCaption", { number: frameNumber(selectedStillIndex + 1), title: activeStill.label }) }}
+            </span>
+            <button type="button" class="photo-action" @click="openViewer('still')">{{ t("photo.openViewer") }}</button>
+            <button
+              v-if="photo.hasMotion"
+              type="button"
+              class="photo-action"
+              @click="openViewer('motion')"
+            >{{ t("photo.playMoment") }}</button>
+            <a
+              v-if="activeStill?.image?.url"
+              :href="activeStill.image.url"
+              target="_blank"
+              rel="noreferrer"
+              class="photo-action"
+            >{{ t("photo.fullSize") }}</a>
+          </figcaption>
+
+          <p v-if="activeStill && !activeStillIsPrimary && activeStill.description" class="photo-shot-note">
+            {{ activeStill.description }}
+          </p>
+        </figure>
+
+        <div
+          class="photo-text"
           data-directus-collection="photos"
           :data-directus-item="photo.id"
         >
-          <div>
-            <span class="photo-entry-kicker">{{ setPending ? "Loading context…" : setContext ? "Inside a photoset" : "Single frame" }}</span>
-            <h1 data-directus-field="title">{{ photo.title }}</h1>
-            <p v-if="photo.description" class="photo-entry-description" data-directus-field="description">{{ photo.description }}</p>
-            <div class="photo-entry-summary-row">
-              <span class="photo-entry-summary-pill">{{ formatDate(photo.takenAt || photo.publishedAt) }}</span>
-              <span v-if="locationLabel" class="photo-entry-summary-pill">{{ locationLabel }}</span>
-              <span class="photo-entry-summary-pill">{{ sequenceLabel }}</span>
-              <span v-if="shotLabel" class="photo-entry-summary-pill">{{ shotLabel }}</span>
-            </div>
-          </div>
-          <div class="photo-entry-meta">
-            <div>
-              <span class="photo-entry-meta-label">Captured</span>
-              <strong data-directus-field="taken_at">{{ formatDate(photo.takenAt || photo.publishedAt) }}</strong>
-            </div>
-            <div v-if="photo.location">
-              <span class="photo-entry-meta-label">Location</span>
-              <strong data-directus-field="location">{{ photo.location }}</strong>
-            </div>
-            <div v-if="photo.camera">
-              <span class="photo-entry-meta-label">Camera</span>
-              <strong data-directus-field="camera">{{ photo.camera }}</strong>
-            </div>
-            <div v-if="photo.lens">
-              <span class="photo-entry-meta-label">Lens</span>
-              <strong data-directus-field="lens">{{ photo.lens }}</strong>
-            </div>
-          </div>
-        </header>
+          <h1 class="page-title photo-title" data-directus-field="title">{{ photo.title }}</h1>
 
-        <div class="photo-entry-stage">
-          <div class="photo-entry-image-col">
-            <div
-              v-if="activeStill?.image"
-              class="photo-entry-frame"
-              :class="{ 'photo-entry-frame--sized': Boolean(imageRatio) }"
-              :style="frameStyle"
-              data-directus-collection="photos"
-              :data-directus-item="photo.id"
-              :data-directus-field="activeStillIsPrimary ? 'image' : 'shots'"
+          <div v-if="photo.description" class="prose photo-description" data-directus-field="description">
+            <p>{{ photo.description }}</p>
+          </div>
+
+          <dl class="photo-facts">
+            <div class="photo-fact">
+              <dt>{{ t("photo.facts.taken") }}</dt>
+              <dd data-directus-field="taken_at">{{ capturedLabel }}</dd>
+            </div>
+            <div v-if="photo.location" class="photo-fact">
+              <dt>{{ t("photo.facts.location") }}</dt>
+              <dd data-directus-field="location">{{ locationLabel || photo.location }}</dd>
+            </div>
+            <div v-if="photo.camera" class="photo-fact">
+              <dt>{{ t("photo.facts.camera") }}</dt>
+              <dd data-directus-field="camera">{{ photo.camera }}</dd>
+            </div>
+            <div v-if="photo.lens" class="photo-fact">
+              <dt>{{ t("photo.facts.lens") }}</dt>
+              <dd data-directus-field="lens">{{ photo.lens }}</dd>
+            </div>
+            <div v-if="orientationLabel" class="photo-fact">
+              <dt>{{ t("photo.facts.frame") }}</dt>
+              <dd>{{ orientationLabel }}<template v-if="dimensionsLabel">, {{ dimensionsLabel }} px</template></dd>
+            </div>
+            <div v-if="photo.hasMotion" class="photo-fact">
+              <dt>{{ t("photo.facts.motion") }}</dt>
+              <dd>{{ t("photo.motionFact", photo.motionFrameCount) }}</dd>
+            </div>
+            <div v-if="photo.shotCount" class="photo-fact">
+              <dt>{{ t("photo.facts.shots") }}</dt>
+              <dd>{{ t("photo.shotsFact", { n: photo.shotCount }) }}</dd>
+            </div>
+            <div v-if="photo.tags.length" class="photo-fact">
+              <dt>{{ t("photo.facts.tags") }}</dt>
+              <dd>{{ photo.tags.join(", ") }}</dd>
+            </div>
+          </dl>
+
+          <nav v-if="setContext && (prevInSet || nextInSet)" class="photo-prev-next" :aria-label="t('photo.setNavLabel')">
+            <NuxtLink
+              v-if="prevInSet"
+              :to="`/photos/${prevInSet.slug}?from=${fromSet}`"
+              class="photo-step"
+              rel="prev"
             >
-              <MotionPhotoPlayer
-                v-if="photo.hasMotion && activeStillIsPrimary && photo.image"
-                :final-image="photo.image"
-                :motion-frames="photo.motionFrames"
-                :alt="photo.image.alt || photo.title"
-                :autoplay="false"
-                :play-on-hover="true"
-                :show-overlay-controls="false"
-              />
+              <span class="label">{{ t("photo.previous") }}</span>
+              <span class="photo-step-title">{{ prevInSet.title }}</span>
+            </NuxtLink>
+            <span v-else />
+            <NuxtLink
+              v-if="nextInSet"
+              :to="`/photos/${nextInSet.slug}?from=${fromSet}`"
+              class="photo-step photo-step--next"
+              rel="next"
+            >
+              <span class="label">{{ t("photo.next") }}</span>
+              <span class="photo-step-title">{{ nextInSet.title }}</span>
+            </NuxtLink>
+          </nav>
+        </div>
+      </article>
+
+      <section v-if="stillGallery.length > 1" class="photo-strip-section" aria-labelledby="shots-title">
+        <div class="section-head">
+          <h2 id="shots-title" class="photo-strip-title">{{ t("photo.sameMoment") }}</h2>
+          <p class="section-meta">{{ t("photo.sameMomentMeta", stillGallery.length) }}</p>
+        </div>
+        <ol class="filmstrip">
+          <li v-for="(still, index) in stillGallery" :key="still.key">
+            <button
+              type="button"
+              class="filmstrip-frame"
+              data-cursor="photo"
+              :class="{ 'is-active': index === selectedStillIndex }"
+              :aria-pressed="index === selectedStillIndex"
+              @click="selectStill(index)"
+            >
               <PhotoAsset
-                v-else
-                :src="activeStill.image?.url"
-                :srcset="activeStill.image?.srcset"
-                sizes="(min-width: 1440px) 900px, (min-width: 980px) 65vw, 100vw"
-                :fallback-src="activeStill.image?.fallbackUrl"
-                :alt="activeStill.image?.alt || activeStill.label || photo.title"
-                :aspect-ratio="activeStill.image?.width && activeStill.image?.height ? `${activeStill.image.width} / ${activeStill.image.height}` : null"
-                fit="contain"
-                loading="eager"
-                fetchpriority="high"
+                :src="still.image?.previewUrl || still.image?.url"
+                :srcset="still.image?.previewSrcset || still.image?.srcset"
+                sizes="9rem"
+                :fallback-src="still.image?.fallbackUrl"
+                :alt="still.image?.alt || still.label || ''"
+                aspect-ratio="1 / 1"
               />
-            </div>
+              <span class="caption">{{ t("photos.frameCaption", { number: frameNumber(index + 1), title: still.label }) }}</span>
+            </button>
+          </li>
+        </ol>
+      </section>
 
-            <div v-if="stillGallery.length > 1" class="photo-entry-shot-strip">
-              <button
-                v-for="(still, index) in stillGallery"
-                :key="still.key"
-                type="button"
-                class="photo-entry-shot-thumb"
-                :class="{ 'photo-entry-shot-thumb--active': index === selectedStillIndex }"
-                :aria-label="still.label || `Frame ${index + 1}`"
-                @click="selectStill(index)"
-              >
-                <PhotoAsset
-                  :src="still.image?.previewUrl || still.image?.url"
-                  :srcset="still.image?.previewSrcset || still.image?.srcset"
-                  sizes="120px"
-                  :fallback-src="still.image?.fallbackUrl"
-                  :alt="still.image?.alt || still.label || ''"
-                  aspect-ratio="3 / 2"
-                />
-              </button>
-            </div>
-
-            <p v-if="activeStill && !activeStillIsPrimary && activeStill.description" class="photo-entry-shot-caption">
-              {{ activeStill.description }}
-            </p>
-          </div>
-
-          <aside class="photo-entry-insights">
-            <div class="photo-entry-panel">
-              <span class="photo-entry-panel-label">Frame Details</span>
-              <ul class="photo-entry-facts">
-                <li>
-                  <span>Format</span>
-                  <strong>{{ orientationLabel }}</strong>
-                </li>
-                <li>
-                  <span>Resolution</span>
-                  <strong>{{ dimensionsLabel }}</strong>
-                </li>
-                <li>
-                  <span>Sets</span>
-                  <strong>{{ photo.sets?.length || 0 }}</strong>
-                </li>
-                <li v-if="photo.hasMotion">
-                  <span>Motion Frames</span>
-                  <strong>{{ photo.motionFrameCount }}</strong>
-                </li>
-                <li v-if="photo.shotCount">
-                  <span>Shots</span>
-                  <strong>{{ photo.shotCount }}</strong>
-                </li>
-                <li>
-                  <span>Tags</span>
-                  <strong>{{ photo.tags.length }}</strong>
-                </li>
-              </ul>
-            </div>
-
-            <div class="photo-entry-panel">
-              <span class="photo-entry-panel-label">Quick Actions</span>
-              <div class="photo-entry-actions">
-                <button
-                  type="button"
-                  class="photo-entry-action photo-entry-action-secondary"
-                  @click="openViewer('still')"
-                >Open viewer</button>
-                <button
-                  v-if="photo.hasMotion"
-                  type="button"
-                  class="photo-entry-action"
-                  @click="openViewer('motion')"
-                >Play motion</button>
-                <a
-                  v-if="activeStill?.image?.url"
-                  :href="activeStill.image.url"
-                  target="_blank"
-                  rel="noreferrer"
-                  class="photo-entry-action"
-                >Open full image</a>
-                <NuxtLink
-                  v-if="setContext"
-                  :to="`/photosets/${setContext.slug}`"
-                  class="photo-entry-action photo-entry-action-secondary"
-                >Back to set</NuxtLink>
-              </div>
-            </div>
-          </aside>
+      <section v-if="photo.hasMotion && motionStrip.length" class="photo-strip-section" aria-labelledby="motion-title">
+        <div class="section-head">
+          <h2 id="motion-title" class="photo-strip-title">{{ t("photo.theMoment") }}</h2>
+          <i18n-t keypath="photo.momentMeta" tag="p" class="section-meta" scope="global" :plural="motionStrip.length">
+            <template #play><button type="button" class="photo-inline-button" @click="openViewer('motion')">{{ t("photo.playThem") }}</button></template>
+          </i18n-t>
         </div>
+        <ol class="filmstrip filmstrip--motion">
+          <li v-for="(frame, index) in motionStrip" :key="frame.id">
+            <button
+              type="button"
+              class="filmstrip-frame"
+              data-cursor="photo"
+              :aria-label="t('photo.playFromFrame', { number: index + 1 })"
+              @click="openViewer('motion')"
+            >
+              <PhotoAsset
+                :src="frame.image?.previewUrl || frame.image?.url"
+                :srcset="frame.image?.previewSrcset || frame.image?.srcset"
+                sizes="7rem"
+                :fallback-src="frame.image?.fallbackUrl"
+                :alt="frame.image?.alt || ''"
+                aspect-ratio="1 / 1"
+              />
+              <span class="caption">fr. {{ frameNumber(index + 1) }}</span>
+            </button>
+          </li>
+        </ol>
+      </section>
 
+      <section v-if="photo.sets?.length || photo.timelines?.length" class="photo-strip-section" aria-labelledby="part-of-title">
+        <h2 id="part-of-title" class="photo-strip-title">{{ t("photo.partOf") }}</h2>
+        <ul class="index">
+          <li v-for="set in photo.sets" :key="`set-${set.slug}`" class="index-row">
+            <NuxtLink :to="`/photosets/${set.slug}`" class="index-link">
+              <span class="index-title photo-index-title">{{ set.title }}</span>
+              <span class="index-leader" aria-hidden="true" />
+              <span class="index-kind">{{ t("photo.kindSet") }}</span>
+            </NuxtLink>
+          </li>
+          <li v-for="timeline in photo.timelines" :key="`timeline-${timeline.slug}`" class="index-row">
+            <NuxtLink :to="`/timelines/${timeline.slug}`" class="index-link">
+              <span class="index-title photo-index-title">{{ timeline.title }}</span>
+              <span class="index-leader" aria-hidden="true" />
+              <span class="index-kind">{{ t("photo.kindTimeline") }}</span>
+            </NuxtLink>
+          </li>
+        </ul>
+      </section>
 
-        <div v-if="photo.tags.length" class="photo-entry-tags">
-          <span v-for="tag in photo.tags" :key="tag">{{ tag }}</span>
-        </div>
-
-        <div v-if="photo.sets?.length" class="photo-entry-in-sets">
-          <span class="photo-entry-in-sets-label">Part of</span>
-          <NuxtLink
-            v-for="set in photo.sets"
-            :key="set.slug"
-            :to="`/photosets/${set.slug}`"
-            class="photo-entry-set-chip"
-          >{{ set.title }}</NuxtLink>
-        </div>
-
-        <div v-if="photo.timelines?.length" class="photo-entry-in-sets">
-          <span class="photo-entry-in-sets-label">In timeline</span>
-          <NuxtLink
-            v-for="timeline in photo.timelines"
-            :key="timeline.slug"
-            :to="`/timelines/${timeline.slug}`"
-            class="photo-entry-set-chip"
-          >{{ timeline.title }}</NuxtLink>
-        </div>
-
-        <ClientOnly>
-          <PhotoViewerModal
-            v-model:open="viewerOpen"
-            :gallery="viewerGallery"
-            :initial-index="viewerInitialIndex"
-            :initial-mode="viewerMode"
-          />
-        </ClientOnly>
-      </template>
-    </section>
+      <ClientOnly>
+        <PhotoViewerModal
+          v-model:open="viewerOpen"
+          :gallery="viewerGallery"
+          :initial-index="viewerInitialIndex"
+          :initial-mode="viewerMode"
+        />
+      </ClientOnly>
+    </template>
   </main>
 </template>
 
 <style scoped>
-  .photo-entry-page {
-    min-height: 100dvh;
-    padding: 6.75rem 1.25rem 4rem;
-    background:
-      radial-gradient(circle at top, rgba(16, 185, 129, 0.12), transparent 36%),
-      linear-gradient(180deg, #040607 0%, #0a0c10 100%);
-    color: #e2e8f0;
+  .photo-page {
+    /* The photo wants the room; trim the top a little. */
+    padding-top: clamp(1.25rem, 3vw, 2rem);
   }
 
-  .photo-entry-shell {
-    width: min(100%, 72rem);
-    margin: 0 auto;
-  }
-
-  .photo-entry-back {
-    display: inline-flex;
-    font-size: 0.78rem;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: #94a3b8;
-  }
-
-  .photo-entry-back:hover {
-    color: #e2e8f0;
-  }
-
-  .photo-entry-topbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    flex-wrap: wrap;
-  }
-
-  .photo-entry-set-nav {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-
-  .set-nav-arrow {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.9rem;
-    height: 1.9rem;
-    border-radius: 50%;
-    border: 1px solid rgba(148, 163, 184, 0.18);
-    background: rgba(8, 15, 10, 0.6);
-    color: #94a3b8;
-    font-size: 0.82rem;
-    transition: border-color 0.15s, color 0.15s, background 0.15s;
-  }
-
-  .set-nav-arrow:hover {
-    border-color: rgba(134, 239, 172, 0.38);
-    color: #86efac;
-    background: rgba(34, 197, 94, 0.08);
-  }
-
-  .set-nav-gap {
-    display: inline-block;
-    width: 1.9rem;
-  }
-
-  .set-nav-pill {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.28rem 0.72rem;
-    border-radius: 999px;
-    border: 1px solid rgba(74, 222, 128, 0.22);
-    background: rgba(34, 197, 94, 0.08);
-    font-size: 0.78rem;
-    color: #86efac;
-    white-space: nowrap;
-  }
-
-  .set-nav-pill:hover {
-    border-color: rgba(134, 239, 172, 0.38);
-    background: rgba(34, 197, 94, 0.14);
-  }
-
-  .set-nav-count {
-    color: #64748b;
-  }
-
-  .photo-entry-head {
-    display: grid;
-    gap: 1.2rem;
-    margin-top: 1.4rem;
-  }
-
-  .photo-entry-kicker,
-  .photo-entry-panel-label {
-    display: inline-flex;
-    font-size: 0.72rem;
-    font-weight: 600;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: #86efac;
-  }
-
-  .photo-entry-head h1 {
-    margin-top: 0.7rem;
-    font-family: "Syne", sans-serif;
-    font-size: clamp(2.6rem, 5vw, 4.4rem);
-    line-height: 0.96;
-    letter-spacing: -0.05em;
-    color: #f8fafc;
-  }
-
-  .photo-entry-description {
-    max-width: 42rem;
-    margin-top: 1rem;
-    line-height: 1.85;
-    color: #cbd5e1;
-  }
-
-  .photo-entry-summary-row {
+  /* ── Breadcrumb line ─────────────────────────── */
+  .photo-crumbs {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.55rem;
-    margin-top: 1rem;
+    align-items: baseline;
+    gap: 0.25rem 0.6rem;
+    margin-bottom: clamp(1.25rem, 3vw, 2rem);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    color: var(--color-faint);
   }
 
-  .photo-entry-summary-pill {
-    border-radius: 999px;
-    border: 1px solid rgba(74, 222, 128, 0.22);
-    background: rgba(34, 197, 94, 0.12);
-    color: #d1fae5;
-    padding: 0.34rem 0.72rem;
-    font-size: 0.76rem;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+  .photo-crumbs .text-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
   }
 
-  .photo-entry-image-col {
+  .photo-crumbs-count {
+    color: var(--color-faint);
+  }
+
+  /* ── Loading ─────────────────────────────────── */
+  .photo-loading {
     display: grid;
-    align-content: start;
     gap: 0.75rem;
   }
 
-  .photo-entry-shot-strip {
-    display: flex;
-    gap: 0.5rem;
-    overflow-x: auto;
-    padding-block: 0.1rem;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(74, 222, 128, 0.18) transparent;
-  }
-
-  .photo-entry-shot-thumb {
-    flex: 0 0 auto;
-    width: 5.5rem;
-    height: 3.7rem;
-    border-radius: 0.5rem;
-    border: 2px solid rgba(148, 163, 184, 0.12);
-    overflow: hidden;
-    cursor: pointer;
-    transition: border-color 0.18s, opacity 0.18s;
-    opacity: 0.65;
-  }
-
-  .photo-entry-shot-thumb:hover {
-    opacity: 1;
-    border-color: rgba(74, 222, 128, 0.38);
-  }
-
-  .photo-entry-shot-thumb--active {
-    opacity: 1;
-    border-color: rgba(74, 222, 128, 0.65);
-  }
-
-  .photo-entry-shot-thumb :deep(.photo-asset) {
+  .photo-loading-frame {
     width: 100%;
-    height: 100%;
+    aspect-ratio: 3 / 2;
+    max-height: 80dvh;
+    background: var(--color-ink-raised);
   }
 
-  .photo-entry-shot-caption {
-    color: #94a3b8;
-    line-height: 1.72;
-    font-size: 0.92rem;
-  }
-
-  .photo-entry-meta {
+  /* ── Photo + text ────────────────────────────── */
+  .photo-layout {
     display: grid;
-    gap: 0.8rem;
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(2rem, 4vw, 3.5rem);
+    padding-bottom: clamp(3.5rem, 7vw, 6rem);
+  }
+
+  .photo-figure {
+    margin: 0;
+    display: grid;
     align-content: start;
+    gap: 0.25rem;
+    min-width: 0;
   }
 
-  .photo-entry-meta div,
-  .photo-entry-panel {
-    padding: 0.95rem 1rem;
-    border-radius: 1rem;
-    border: 1px solid rgba(74, 222, 128, 0.16);
-    background: rgba(8, 15, 10, 0.9);
-  }
-
-  .photo-entry-meta-label {
-    display: block;
-    font-size: 0.72rem;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: #86efac;
-    margin-bottom: 0.35rem;
-  }
-
-  .photo-entry-meta strong {
-    color: #f0fdf4;
-    font-weight: 500;
-  }
-
-  .photo-entry-stage {
-    display: grid;
-    gap: 1rem;
-    margin-top: 1.8rem;
-  }
-
-  .photo-entry-frame {
+  .photo-frame {
     position: relative;
     overflow: hidden;
-    border-radius: 1.8rem;
-    border: 1px solid rgba(148, 163, 184, 0.16);
-    background: rgba(8, 15, 10, 0.92);
-    box-shadow: 0 28px 44px rgba(0, 0, 0, 0.34);
+    background: var(--color-ink-raised);
   }
 
-  .photo-entry-frame--sized {
-    width: min(100%, calc(min(78dvh, 56rem) * var(--photo-frame-ratio, 1)));
-    max-height: min(78dvh, 56rem);
-    justify-self: center;
+  .photo-frame--sized {
+    width: min(100%, calc(min(86dvh, 64rem) * var(--photo-frame-ratio, 1)));
+    max-height: min(86dvh, 64rem);
   }
 
-  .photo-entry-frame :deep(.motion-photo-player),
-  .photo-entry-frame :deep(.photo-asset) {
+  .photo-frame-open {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: zoom-in;
+  }
+
+  .photo-frame-open:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .photo-frame :deep(.motion-photo-player),
+  .photo-frame :deep(.photo-asset) {
     width: 100%;
     height: 100%;
   }
 
-  .photo-entry-insights {
-    display: grid;
-    gap: 1rem;
+  .photo-frame :deep(.photo-asset img:not(.photo-asset-blur-preview)) {
+    background: transparent;
   }
 
-  .photo-entry-facts {
-    display: grid;
-    gap: 0.8rem;
-    margin-top: 0.8rem;
-  }
-
-  .photo-entry-facts li {
+  .photo-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
+    gap: 0 1.25rem;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    color: var(--color-faint);
+  }
+
+  .photo-actions-label {
+    flex: 1 1 100%;
+    padding-top: 0.5rem;
+    color: var(--color-faint);
+  }
+
+  .photo-action,
+  .photo-inline-button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-paper);
+    font: inherit;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+    cursor: pointer;
+  }
+
+  .photo-inline-button {
+    display: inline;
+    min-height: 0;
+  }
+
+  .photo-action:hover,
+  .photo-inline-button:hover {
+    text-decoration-color: var(--color-marker);
+  }
+
+  .photo-shot-note {
+    margin: 0.25rem 0 0;
+    max-width: 60ch;
+    color: var(--color-muted);
+    font-size: 1rem;
+  }
+
+  .photo-text {
+    min-width: 0;
+    display: grid;
+    align-content: start;
+    gap: 1.75rem;
+  }
+
+  .photo-title {
+    font-size: clamp(2.5rem, 6vw, 5.25rem);
+    line-height: 0.92;
+  }
+
+  .photo-description {
+    max-width: 60ch;
+  }
+
+  .photo-description p {
+    margin: 0;
+  }
+
+  /* ── Mono definition list on hairlines ───────── */
+  .photo-facts {
+    margin: 0;
+    border-bottom: 1px solid var(--color-rule);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+  }
+
+  .photo-fact {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
     gap: 1rem;
-    color: #cbd5e1;
-    padding-bottom: 0.75rem;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+    padding: 0.65rem 0;
+    border-top: 1px solid var(--color-rule);
   }
 
-  .photo-entry-facts li:last-child {
-    padding-bottom: 0;
-    border-bottom: none;
+  .photo-fact dt {
+    color: var(--color-faint);
   }
 
-  .photo-entry-facts li span {
-    color: #94a3b8;
+  .photo-fact dd {
+    margin: 0;
+    color: var(--color-paper);
+    overflow-wrap: anywhere;
   }
 
-  .photo-entry-facts li strong {
-    color: #f8fafc;
+  /* ── Prev / next in a set ────────────────────── */
+  .photo-prev-next {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
+  }
+
+  .photo-step {
+    display: grid;
+    gap: 0.1rem;
+    min-height: 2.75rem;
+    color: var(--color-paper);
+    text-decoration: none;
+  }
+
+  .photo-step--next {
     text-align: right;
   }
 
-  .photo-entry-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-    margin-top: 0.8rem;
-  }
-
-  .photo-entry-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 2.6rem;
-    padding: 0.7rem 1rem;
-    border-radius: 999px;
-    background: #dcfce7;
-    color: #052e16;
+  .photo-step-title {
     font-weight: 600;
+    line-height: 1.25;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.18em;
   }
 
-  .photo-entry-action-secondary {
-    background: rgba(34, 197, 94, 0.1);
-    color: #d1fae5;
-    border: 1px solid rgba(74, 222, 128, 0.22);
+  .photo-step:hover .photo-step-title {
+    text-decoration-color: var(--color-marker);
   }
 
-  .photo-entry-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.55rem;
-    margin-top: 1.2rem;
-  }
-
-  .photo-entry-tags span {
-    border-radius: 999px;
-    border: 1px solid rgba(74, 222, 128, 0.22);
-    background: rgba(34, 197, 94, 0.12);
-    color: #d1fae5;
-    padding: 0.3rem 0.68rem;
-    font-size: 0.75rem;
-  }
-
-  .photo-entry-in-sets {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.55rem;
-    margin-top: 1.2rem;
-  }
-
-  .photo-entry-in-sets-label {
-    font-size: 0.72rem;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: #64748b;
-  }
-
-  .photo-entry-set-chip {
-    border-radius: 999px;
-    border: 1px solid rgba(74, 222, 128, 0.22);
-    background: rgba(34, 197, 94, 0.1);
-    color: #86efac;
-    padding: 0.28rem 0.68rem;
-    font-size: 0.78rem;
-  }
-
-  .photo-entry-set-chip:hover {
-    border-color: rgba(134, 239, 172, 0.38);
-    background: rgba(34, 197, 94, 0.16);
-    color: #d1fae5;
-  }
-
-  .photo-skeleton-block {
-    border-radius: 0.95rem;
-    background:
-      linear-gradient(110deg, rgba(148, 163, 184, 0.08) 8%, rgba(148, 163, 184, 0.18) 18%, rgba(148, 163, 184, 0.08) 33%);
-    background-size: 200% 100%;
-    animation: photo-entry-shimmer 1.35s linear infinite;
-  }
-
-  .photo-skeleton-kicker {
-    width: 10rem;
-    height: 0.85rem;
-  }
-
-  .photo-skeleton-title {
-    margin-top: 0.8rem;
-    width: 60%;
-    height: 3rem;
-  }
-
-  .photo-skeleton-line {
-    margin-top: 0.9rem;
-    width: 100%;
-    height: 1rem;
-  }
-
-  .photo-skeleton-line-short {
-    width: 74%;
-  }
-
-  .photo-skeleton-frame {
-    width: 100%;
-    aspect-ratio: 4 / 3;
-  }
-
-  @keyframes photo-entry-shimmer {
-    from {
-      background-position: 200% 0;
-    }
-
-    to {
-      background-position: -200% 0;
-    }
-  }
-
-  @media (min-width: 980px) {
-    .photo-entry-page {
-      padding-inline: 2rem;
-    }
-
-    .photo-entry-head {
-      grid-template-columns: minmax(0, 1.3fr) minmax(16rem, 0.7fr);
-      align-items: end;
-    }
-
-    .photo-entry-stage {
-      grid-template-columns: minmax(0, 1fr) minmax(16rem, 19rem);
+  @media (min-width: 64rem) {
+    .photo-layout--upright {
+      grid-template-columns: auto minmax(18rem, 1fr);
       align-items: start;
     }
+
+    .photo-layout--upright .photo-text {
+      position: sticky;
+      top: 5.5rem;
+    }
+
+    .photo-layout:not(.photo-layout--upright) .photo-text {
+      grid-template-columns: minmax(0, 1.2fr) minmax(16rem, 0.8fr);
+      column-gap: clamp(2rem, 5vw, 4.5rem);
+    }
+
+    .photo-layout:not(.photo-layout--upright) .photo-title {
+      grid-column: 1 / -1;
+    }
+
+    .photo-layout:not(.photo-layout--upright) .photo-description {
+      grid-column: 1;
+    }
+
+    .photo-layout:not(.photo-layout--upright) .photo-facts,
+    .photo-layout:not(.photo-layout--upright) .photo-prev-next {
+      grid-column: 2;
+    }
   }
 
-  @media (max-width: 540px) {
-    .photo-entry-page {
-      padding: 5.5rem 1rem 3rem;
-    }
+  /* ── Filmstrips ──────────────────────────────── */
+  .photo-strip-section {
+    padding-bottom: clamp(3.5rem, 7vw, 6rem);
+  }
 
-    .photo-entry-frame {
-      border-radius: 1rem;
-    }
+  .photo-strip-section .section-head {
+    margin-bottom: 1.25rem;
+  }
 
-    .set-nav-pill {
-      max-width: 9rem;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
+  .photo-strip-title {
+    margin: 0 0 1.25rem;
+    font-weight: 800;
+    font-size: clamp(1.75rem, 3vw, 2.5rem);
+    line-height: 1;
+    letter-spacing: -0.04em;
+  }
+
+  .photo-strip-section .section-head .photo-strip-title {
+    margin: 0;
+  }
+
+  .filmstrip {
+    display: flex;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0 0 0.75rem;
+    list-style: none;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+
+  .filmstrip > li {
+    flex: 0 0 9rem;
+  }
+
+  .filmstrip--motion > li {
+    flex-basis: 7rem;
+  }
+
+  .filmstrip-frame {
+    display: grid;
+    gap: 0.4rem;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .filmstrip-frame :deep(.photo-asset) {
+    opacity: 0.6;
+    transition: opacity 0.15s ease;
+  }
+
+  .filmstrip-frame:hover :deep(.photo-asset),
+  .filmstrip--motion .filmstrip-frame :deep(.photo-asset),
+  .filmstrip-frame.is-active :deep(.photo-asset) {
+    opacity: 1;
+  }
+
+  .filmstrip-frame.is-active .caption {
+    color: var(--color-paper);
+  }
+
+  .filmstrip-frame.is-active .caption::before {
+    content: "";
+    display: block;
+    height: 2px;
+    margin-bottom: 0.35rem;
+    background: var(--color-paper);
+  }
+
+  .photo-index-title {
+    font-size: clamp(1.4rem, 2.4vw, 2rem);
   }
 </style>

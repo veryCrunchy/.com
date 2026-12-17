@@ -605,6 +605,7 @@ export interface CmsHomePayload {
   site: CmsSiteSettings;
   recentPosts: CmsPostSummary[];
   recentPhotos: CmsPhotoSummary[];
+  highlights: CmsPhotoSummary[];
   projects: CmsProject[];
   chapters: CmsChapter[];
 }

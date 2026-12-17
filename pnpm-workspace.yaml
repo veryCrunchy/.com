@@ -1,0 +1,4 @@
+# pnpm 10+ reads settings from here instead of .npmrc; .npmrc stays for older pnpm.
+shamefullyHoist: true
+allowBuilds:
+  esbuild: true

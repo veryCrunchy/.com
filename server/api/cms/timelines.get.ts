@@ -1,7 +1,8 @@
 import { readDirectusTimelines } from "~/server/utils/directus";
 
 export default defineEventHandler(async (event) => {
-  setResponseHeader(event, "Cache-Control", "public, max-age=300, stale-while-revalidate=3600");
   const timelines = await readDirectusTimelines(event);
+  // Set after the read so a failed request never goes out with public cache headers.
+  setResponseHeader(event, "Cache-Control", "public, max-age=300, stale-while-revalidate=3600");
   return { timelines };
 });

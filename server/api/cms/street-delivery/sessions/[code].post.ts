@@ -1,5 +1,6 @@
 import { createError, getHeader, readBody, readMultipartFormData } from "h3";
 
+import { assertAllowedImageType, assertContentLengthWithin, MB } from "~/server/utils/request-limits";
 import {
   submitStreetDeliveryInquiry,
   type StreetDeliverySubmissionInput,
@@ -27,6 +28,9 @@ function getTextPart(
   return new TextDecoder().decode(part.data).trim();
 }
 
+// 10 MB selfie plus the text fields and multipart overhead.
+const MAX_SUBMISSION_BYTES = 11 * MB;
+
 export default defineEventHandler(async (event) => {
   const code = getRouterParam(event, "code");
 
@@ -41,6 +45,8 @@ export default defineEventHandler(async (event) => {
   let input: StreetDeliverySubmissionInput;
 
   if (contentType.includes("multipart/form-data")) {
+    assertContentLengthWithin(event, MAX_SUBMISSION_BYTES);
+
     const parts = await readMultipartFormData(event);
 
     if (!parts) {
@@ -51,6 +57,10 @@ export default defineEventHandler(async (event) => {
     }
 
     const selfie = parts.find((entry) => entry.name === "selfie" && entry.filename && entry.data?.length);
+
+    if (selfie) {
+      assertAllowedImageType(selfie.type);
+    }
 
     input = {
       contactMethod: getTextPart(parts, "contactMethod") as StreetDeliverySubmissionInput["contactMethod"],
@@ -68,6 +78,8 @@ export default defineEventHandler(async (event) => {
         : null,
     };
   } else {
+    assertContentLengthWithin(event, 64 * 1024);
+
     const body = await readBody<{
       contactMethod?: string;
       contactValue?: string;

@@ -50,22 +50,52 @@
   const gallery = computed(() => galleryResponse.value.gallery);
   const downloadablePhotos = computed(() => gallery.value?.photos.filter((entry) => entry.photo.image?.id) || []);
   const activePreviewEntry = computed(() => downloadablePhotos.value[activePreviewIndex.value] || downloadablePhotos.value[0] || null);
-  const activePreviewImage = computed(() => {
-    const image = activePreviewEntry.value?.photo.image;
-
-    return image?.fallbackUrl || image?.url || image?.previewUrl || "";
-  });
+  // Resized renditions for viewing; the full-resolution original is only used by the download links.
+  const activePreviewImage = computed(() => activePreviewEntry.value?.photo.image || null);
+  const previewEl = ref<HTMLElement | null>(null);
 
   const formattedDate = computed(() => {
     if (!gallery.value?.session.photographedAt) {
       return null;
     }
 
-    return new Intl.DateTimeFormat(undefined, {
+    return new Intl.DateTimeFormat("en-GB", {
       dateStyle: "medium",
       timeStyle: "short",
+      timeZone: "Europe/Amsterdam",
     }).format(new Date(gallery.value.session.photographedAt));
   });
+
+  // Pinned to one timezone so server and browser render the same capture time.
+  const takenAtFormat = new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Amsterdam",
+  });
+
+  function formatTakenAt(value: string | null | undefined) {
+    return value ? takenAtFormat.format(new Date(value)).toLowerCase() : "";
+  }
+
+  function aspectRatio(image: { width: number | null; height: number | null } | null | undefined) {
+    return image?.width && image.height ? `${image.width} / ${image.height}` : "4 / 5";
+  }
+
+  const frameNumber = (index: number) => String(index + 1).padStart(2, "0");
+
+  /** Grid photo clicked: show it in the preview and bring the preview into view. */
+  function openInPreview(linkId: number) {
+    const index = downloadablePhotos.value.findIndex((item) => item.linkId === linkId);
+    if (index < 0) return;
+
+    setPreviewIndex(index);
+
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    previewEl.value?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+    previewEl.value?.focus({ preventScroll: true });
+  }
 
   function downloadUrl(assetId: string | null | undefined) {
     if (!assetId) {
@@ -166,556 +196,452 @@
   useSeoMeta({
     title: () => `Your photos | ${site.value.siteName}`,
     description: () => "Street photo delivery gallery.",
+    robots: "noindex, nofollow",
   });
 </script>
 
 <template>
-  <main class="gallery-page">
-    <section class="gallery-shell">
-      <div class="gallery-copy">
-        <p class="gallery-kicker">Delivered</p>
-        <h1>Your photos</h1>
-        <p class="gallery-lede">
+  <main class="page gallery">
+    <header class="gallery-top">
+      <p class="label">{{ site.siteName }} — private gallery</p>
+    </header>
+
+    <div class="gallery-intro">
+      <h1 class="page-title gallery-title">your photos</h1>
+      <div class="gallery-intro-text">
+        <p class="page-lede">
           Download the images below. If you need anything removed, message
           <a href="https://instagram.com/verycrunchy" target="_blank" rel="noopener">@verycrunchy</a>.
         </p>
         <p class="gallery-note">
           You can choose public sharing permission separately for each photo below.
         </p>
-        <div class="gallery-meta">
-          <span class="gallery-chip">Code: {{ gallery?.session.code }}</span>
-          <span v-if="gallery?.session.location" class="gallery-chip">{{ gallery.session.location }}</span>
-          <span v-if="formattedDate" class="gallery-chip">{{ formattedDate }}</span>
-        </div>
+        <p v-if="gallery" class="section-meta">
+          code {{ gallery.session.code }}<template v-if="gallery.session.location"> · {{ gallery.session.location }}</template><template v-if="formattedDate"> · {{ formattedDate }}</template>
+        </p>
       </div>
+    </div>
 
-      <div v-if="pending" class="gallery-state">
-        <h2>Loading gallery…</h2>
-      </div>
+    <div v-if="pending" class="gallery-state" role="status">
+      <h2 class="gallery-heading">Loading gallery…</h2>
+    </div>
 
-      <div v-else-if="!gallery" class="gallery-state">
-        <h2>Gallery not found</h2>
-        <p>This link isn’t active right now.</p>
-      </div>
+    <div v-else-if="!gallery" class="gallery-state">
+      <h2 class="gallery-heading">Gallery not found</h2>
+      <p>This link isn’t active right now.</p>
+    </div>
 
-      <div v-else-if="!gallery.photos.length" class="gallery-state">
-        <h2>Photos aren’t assigned yet</h2>
-        <p>The gallery link exists, but no photos have been attached to it yet.</p>
-      </div>
+    <div v-else-if="!gallery.photos.length" class="gallery-state">
+      <h2 class="gallery-heading">Photos aren’t assigned yet</h2>
+      <p>The gallery link exists, but no photos have been attached to it yet.</p>
+    </div>
 
-      <template v-else>
-        <p v-if="consentError" class="gallery-message is-error">{{ consentError }}</p>
-        <p v-else-if="consentMessage" class="gallery-message">{{ consentMessage }}</p>
-
-        <section
-          v-if="activePreviewEntry"
-          class="gallery-preview"
-          tabindex="0"
-          aria-label="Photo preview"
-          @keydown.left.prevent="showPreviousPhoto"
-          @keydown.right.prevent="showNextPhoto"
+    <template v-else>
+      <section
+        v-if="activePreviewEntry"
+        ref="previewEl"
+        class="gallery-preview"
+        tabindex="0"
+        aria-label="Photo preview"
+        @keydown.left.prevent="showPreviousPhoto"
+        @keydown.right.prevent="showNextPhoto"
+      >
+        <div
+          class="gallery-stage"
+          @touchstart.passive="handlePreviewTouchStart"
+          @touchend.passive="handlePreviewTouchEnd"
         >
-          <div
-            class="gallery-preview-stage"
-            @touchstart.passive="handlePreviewTouchStart"
-            @touchend.passive="handlePreviewTouchEnd"
-          >
-            <button
-              class="gallery-preview-nav is-left"
-              type="button"
-              aria-label="Previous photo"
-              @click="showPreviousPhoto"
-            >
-              ‹
-            </button>
-            <img
-              :src="activePreviewImage"
-              :alt="activePreviewEntry.photo.image?.alt || activePreviewEntry.photo.title"
-            >
-            <button
-              class="gallery-preview-nav is-right"
-              type="button"
-              aria-label="Next photo"
-              @click="showNextPhoto"
-            >
-              ›
-            </button>
-          </div>
-          <div class="gallery-preview-bar">
-            <div class="gallery-preview-copy">
-              <p>{{ activePreviewIndex + 1 }} / {{ downloadablePhotos.length }}</p>
-              <h2>{{ activePreviewEntry.photo.title }}</h2>
-            </div>
-            <div class="gallery-preview-actions">
-              <a
-                class="gallery-download is-primary"
-                :href="downloadAllUrl"
-                :download="`${gallery.session.code || 'street-gallery'}-photos.zip`"
-              >
-                Download all
-              </a>
-              <a
-                class="gallery-download"
-                :href="downloadUrl(activePreviewEntry.photo.image?.id)"
-                :download="activePreviewEntry.photo.image?.downloadFilename || activePreviewEntry.photo.title || undefined"
-              >
-                Download photo
-              </a>
-            </div>
-          </div>
-          <div class="gallery-preview-strip" aria-label="Choose photo">
-            <button
-              v-for="(entry, index) in downloadablePhotos"
-              :key="entry.linkId"
-              class="gallery-preview-thumb"
-              :class="{ 'is-active': index === activePreviewIndex }"
-              type="button"
-              :aria-label="`Preview ${entry.photo.title}`"
-              @click="setPreviewIndex(index)"
-            >
-              <img
-                :src="entry.photo.image?.previewUrl || entry.photo.image?.fallbackUrl || entry.photo.image?.url || undefined"
-                :alt="entry.photo.image?.alt || entry.photo.title"
-                loading="lazy"
-              >
-            </button>
-          </div>
-        </section>
-
-        <div class="gallery-grid">
-          <article
-            v-for="entry in gallery.photos"
-            :key="entry.linkId"
-            class="gallery-item"
-          >
-            <img
-              v-if="entry.photo.image"
-              :src="entry.photo.image.fallbackUrl || entry.photo.image.url || entry.photo.image.previewUrl || undefined"
-              :alt="entry.photo.image.alt || entry.photo.title"
-              loading="lazy"
-              @click="setPreviewIndex(downloadablePhotos.findIndex((item) => item.linkId === entry.linkId))"
-            >
-            <div class="gallery-item-copy">
-              <div>
-                <h2>{{ entry.photo.title }}</h2>
-                <p v-if="entry.photo.description">{{ entry.photo.description }}</p>
-                <label class="gallery-consent">
-                  <input
-                    :checked="entry.consentPublish"
-                    :disabled="consentBusy[entry.linkId]"
-                    type="checkbox"
-                    @change="updatePhotoConsent(entry.linkId, ($event.target as HTMLInputElement).checked)"
-                  >
-                  <span>You may publish this photo publicly</span>
-                </label>
-              </div>
-              <div class="gallery-item-actions">
-                <a
-                  class="gallery-download"
-                  :href="downloadUrl(entry.photo.image?.id)"
-                  :download="entry.photo.image?.downloadFilename || entry.photo.title || undefined"
-                >
-                  Download
-                </a>
-              </div>
-            </div>
-          </article>
+          <PhotoAsset
+            v-if="activePreviewImage"
+            :src="activePreviewImage.url"
+            :srcset="activePreviewImage.srcset"
+            sizes="(min-width: 77.5rem) 70rem, 100vw"
+            :blur-preview="activePreviewImage.previewUrl"
+            :alt="activePreviewImage.alt || activePreviewEntry.photo.title"
+            fit="contain"
+            loading="eager"
+          />
         </div>
-      </template>
-    </section>
+
+        <div class="gallery-bar">
+          <div class="gallery-bar-copy">
+            <p class="label">{{ activePreviewIndex + 1 }} / {{ downloadablePhotos.length }}</p>
+            <h2 class="gallery-heading">{{ activePreviewEntry.photo.title }}</h2>
+          </div>
+          <div class="gallery-controls">
+            <button class="button" type="button" aria-label="Previous photo" @click="showPreviousPhoto">
+              ‹ previous
+            </button>
+            <button class="button" type="button" aria-label="Next photo" @click="showNextPhoto">
+              next ›
+            </button>
+          </div>
+          <div class="gallery-controls gallery-downloads">
+            <a
+              class="button button--marker"
+              :href="downloadAllUrl"
+              :download="`${gallery.session.code || 'street-gallery'}-photos.zip`"
+            >
+              Download all
+            </a>
+            <a
+              class="button"
+              :href="downloadUrl(activePreviewEntry.photo.image?.id)"
+              :download="activePreviewEntry.photo.image?.downloadFilename || activePreviewEntry.photo.title || undefined"
+            >
+              Download photo
+            </a>
+          </div>
+        </div>
+
+        <div class="gallery-strip" role="group" aria-label="Choose photo">
+          <button
+            v-for="(entry, index) in downloadablePhotos"
+            :key="entry.linkId"
+            class="gallery-thumb"
+            type="button"
+            :aria-label="`Preview ${entry.photo.title}`"
+            :aria-pressed="index === activePreviewIndex ? 'true' : 'false'"
+            @click="setPreviewIndex(index)"
+          >
+            <img
+              :src="entry.photo.image?.previewUrl || entry.photo.image?.url || undefined"
+              :srcset="entry.photo.image?.previewSrcset || undefined"
+              sizes="88px"
+              :alt="entry.photo.image?.alt || entry.photo.title"
+              width="88"
+              height="88"
+              loading="lazy"
+              decoding="async"
+            >
+          </button>
+        </div>
+      </section>
+
+      <p
+        class="gallery-message"
+        :class="{ 'is-error': consentError }"
+        aria-live="polite"
+      >
+        {{ consentError || consentMessage }}
+      </p>
+
+      <ul class="gallery-grid">
+        <li
+          v-for="(entry, index) in gallery.photos"
+          :key="entry.linkId"
+          class="gallery-item"
+        >
+          <button
+            v-if="entry.photo.image"
+            class="gallery-item-photo"
+            type="button"
+            :aria-label="`Show ${entry.photo.title} in the preview`"
+            @click="openInPreview(entry.linkId)"
+          >
+            <PhotoAsset
+              :src="entry.photo.image.url"
+              :srcset="entry.photo.image.srcset"
+              sizes="(min-width: 72rem) 24rem, (min-width: 48rem) 45vw, 92vw"
+              :blur-preview="entry.photo.image.previewUrl"
+              :alt="entry.photo.image.alt || entry.photo.title"
+              :aspect-ratio="aspectRatio(entry.photo.image)"
+            />
+          </button>
+          <div class="gallery-item-copy">
+            <p class="caption">
+              fr. {{ frameNumber(index) }}<template v-if="entry.photo.takenAt"> — {{ formatTakenAt(entry.photo.takenAt) }}</template>
+            </p>
+            <h2 class="gallery-item-title">{{ entry.photo.title }}</h2>
+            <p v-if="entry.photo.description" class="gallery-item-desc">{{ entry.photo.description }}</p>
+            <label class="gallery-consent">
+              <input
+                :checked="entry.consentPublish"
+                :disabled="consentBusy[entry.linkId]"
+                type="checkbox"
+                @change="updatePhotoConsent(entry.linkId, ($event.target as HTMLInputElement).checked)"
+              >
+              <span>You may publish this photo publicly</span>
+            </label>
+            <p class="gallery-item-actions">
+              <a
+                class="button"
+                :href="downloadUrl(entry.photo.image?.id)"
+                :download="entry.photo.image?.downloadFilename || entry.photo.title || undefined"
+              >
+                Download
+              </a>
+            </p>
+          </div>
+        </li>
+      </ul>
+    </template>
   </main>
 </template>
 
 <style scoped>
-  .gallery-page {
+  /* No site header on this page (layout: false), so the kit's header clearance is dropped. */
+  .gallery {
+    padding-top: clamp(1.5rem, 4vw, 2.5rem);
     min-height: 100dvh;
-    padding: 6rem 1.25rem 2.5rem;
-    background:
-      radial-gradient(circle at top, rgba(251, 191, 36, 0.14), transparent 28%),
-      linear-gradient(180deg, rgba(9, 11, 15, 0.98), rgb(7, 9, 13));
-    color: #f4f4f5;
+    color-scheme: dark;
   }
 
-  .gallery-shell {
-    max-width: 76rem;
-    margin: 0 auto;
-    display: grid;
-    gap: 1.8rem;
+  .gallery-top {
+    padding-bottom: 0.75rem;
+    margin-bottom: clamp(2.5rem, 6vw, 4.5rem);
+    border-bottom: 1px solid var(--color-rule);
   }
 
-  .gallery-kicker {
-    margin: 0 0 0.8rem;
-    font-size: 0.78rem;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: rgba(212, 212, 216, 0.66);
-  }
-
-  h1 {
-    margin: 0;
-    font-family: "Syne", sans-serif;
-    font-size: clamp(2.1rem, 4vw, 4rem);
-    line-height: 0.96;
-    letter-spacing: -0.04em;
-  }
-
-  .gallery-lede {
-    margin: 1rem 0 0;
-    max-width: 36rem;
-    color: #c4c4cb;
-    line-height: 1.6;
-  }
-
-  .gallery-note {
-    margin: 0.85rem 0 0;
-    color: #a1a1aa;
-    line-height: 1.55;
-  }
-
-  .gallery-meta {
+  .gallery-top .label {
+    min-height: 2.75rem;
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.65rem;
-    margin-top: 1.25rem;
-  }
-
-  .gallery-chip {
-    border: 1px solid rgba(161, 161, 170, 0.24);
-    border-radius: 999px;
-    padding: 0.45rem 0.8rem;
-    font-size: 0.8rem;
-    color: #d4d4d8;
-    background: rgba(24, 24, 27, 0.72);
-  }
-
-  .gallery-state {
-    border: 1px solid rgba(161, 161, 170, 0.2);
-    border-radius: 1.5rem;
-    padding: 1.4rem;
-    background: rgba(17, 18, 22, 0.94);
-  }
-
-  .gallery-state h2,
-  .gallery-item-copy h2 {
-    margin: 0;
-    font-size: 1.2rem;
-    letter-spacing: -0.02em;
-  }
-
-  .gallery-state p,
-  .gallery-item-copy p {
-    margin: 0.6rem 0 0;
-    color: #c4c4cb;
-    line-height: 1.55;
-  }
-
-  .gallery-grid {
-    display: grid;
-    gap: 1.1rem;
-  }
-
-  .gallery-message {
-    margin: 0;
-    color: #c4c4cb;
-  }
-
-  .gallery-message.is-error {
-    color: #fca5a5;
-  }
-
-  .gallery-preview {
-    display: grid;
-    gap: 1rem;
-    outline: none;
-  }
-
-  .gallery-preview:focus-visible .gallery-preview-stage {
-    border-color: rgba(251, 191, 36, 0.72);
-    box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.16);
-  }
-
-  .gallery-preview-stage {
-    position: relative;
-    display: grid;
-    place-items: center;
-    overflow: hidden;
-    min-height: min(72vh, 46rem);
-    border: 1px solid rgba(212, 212, 216, 0.18);
-    border-radius: 1.2rem;
-    background:
-      linear-gradient(135deg, rgba(39, 39, 42, 0.92), rgba(7, 9, 13, 0.94)),
-      #111216;
-    box-shadow: 0 2rem 5rem rgba(0, 0, 0, 0.3);
-  }
-
-  .gallery-preview-stage img {
-    display: block;
-    width: 100%;
-    max-height: min(72vh, 46rem);
-    object-fit: contain;
-  }
-
-  .gallery-preview-nav {
-    position: absolute;
-    top: 50%;
-    z-index: 1;
-    width: 3.25rem;
-    height: 3.25rem;
-    border: 1px solid rgba(244, 244, 245, 0.22);
-    border-radius: 50%;
-    background: rgba(9, 11, 15, 0.72);
-    color: #f4f4f5;
-    font-size: 2.45rem;
-    line-height: 1;
-    transform: translateY(-50%);
-    cursor: pointer;
-    transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
-  }
-
-  .gallery-preview-nav:hover,
-  .gallery-preview-nav:focus-visible {
-    border-color: rgba(251, 191, 36, 0.74);
-    background: rgba(24, 24, 27, 0.92);
-    transform: translateY(-50%) scale(1.04);
-  }
-
-  .gallery-preview-nav.is-left {
-    left: 1rem;
-  }
-
-  .gallery-preview-nav.is-right {
-    right: 1rem;
-  }
-
-  .gallery-preview-bar {
-    display: flex;
-    justify-content: space-between;
-    gap: 1rem;
     align-items: center;
   }
 
-  .gallery-preview-copy {
-    min-width: 0;
-  }
-
-  .gallery-preview-copy p {
-    margin: 0 0 0.25rem;
-    color: #a1a1aa;
-    font-size: 0.82rem;
-  }
-
-  .gallery-preview-copy h2 {
-    margin: 0;
-    font-size: clamp(1.2rem, 2.2vw, 2rem);
-    letter-spacing: -0.03em;
-  }
-
-  .gallery-preview-actions {
+  .gallery-intro {
     display: flex;
     flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0.65rem;
+    align-items: flex-end;
+    gap: 1.5rem clamp(2rem, 5vw, 4.5rem);
+    margin-bottom: clamp(3rem, 6vw, 4.5rem);
   }
 
-  .gallery-preview-strip {
+  .gallery-title {
+    flex: 0 1 auto;
+  }
+
+  .gallery-intro-text {
+    flex: 1 1 22rem;
     display: flex;
-    gap: 0.55rem;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+
+  .gallery-note {
+    margin: 0;
+    color: var(--color-muted);
+  }
+
+  .gallery-state {
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--color-rule);
+  }
+
+  .gallery-heading {
+    margin: 0;
+    font-weight: 800;
+    font-size: clamp(1.5rem, 2.6vw, 2.1rem);
+    line-height: 1.05;
+    letter-spacing: -0.035em;
+    overflow-wrap: anywhere;
+  }
+
+  .gallery-state p {
+    margin: 0.6rem 0 0;
+    color: var(--color-muted);
+  }
+
+  /* ── Preview ───────────────────────────────────── */
+  .gallery-preview {
+    display: grid;
+    gap: 1.25rem;
+    padding-bottom: clamp(3rem, 6vw, 4.5rem);
+  }
+
+  .gallery-preview:focus {
+    outline: none;
+  }
+
+  .gallery-preview:focus-visible .gallery-stage {
+    outline: 2px solid var(--color-marker);
+    outline-offset: 3px;
+  }
+
+  .gallery-stage {
+    height: min(72dvh, 46rem);
+    touch-action: pan-y;
+  }
+
+  .gallery-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem 2rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--color-rule);
+  }
+
+  .gallery-bar-copy {
+    flex: 1 1 16rem;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .gallery-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+  }
+
+  .gallery-strip {
+    display: flex;
+    gap: 0.5rem;
     overflow-x: auto;
-    padding-bottom: 0.2rem;
-    scrollbar-color: rgba(161, 161, 170, 0.65) transparent;
+    padding: 0.25rem 0.25rem 0.5rem;
+    margin: 0 -0.25rem;
   }
 
-  .gallery-preview-thumb {
+  .gallery-thumb {
     flex: 0 0 auto;
-    overflow: hidden;
-    width: 5.4rem;
+    width: 5.5rem;
     aspect-ratio: 1;
-    border: 2px solid transparent;
-    border-radius: 0.65rem;
     padding: 0;
-    background: rgba(39, 39, 42, 0.7);
+    border: 0;
+    background: var(--color-rule);
     cursor: pointer;
-    opacity: 0.62;
-    transition: border-color 160ms ease, opacity 160ms ease, transform 160ms ease;
+    opacity: 0.55;
+    transition: opacity 0.15s ease;
   }
 
-  .gallery-preview-thumb:hover,
-  .gallery-preview-thumb:focus-visible,
-  .gallery-preview-thumb.is-active {
-    border-color: rgba(251, 191, 36, 0.82);
+  .gallery-thumb:hover,
+  .gallery-thumb[aria-pressed="true"] {
     opacity: 1;
-    transform: translateY(-1px);
   }
 
-  .gallery-preview-thumb img {
+  .gallery-thumb[aria-pressed="true"] {
+    outline: 2px solid var(--color-paper);
+    outline-offset: 2px;
+  }
+
+  .gallery-thumb:focus-visible {
+    outline-color: var(--color-marker);
+  }
+
+  .gallery-thumb img {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
   }
 
-  @media (min-width: 760px) {
+  .gallery-message {
+    margin: 0 0 1.25rem;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    color: var(--color-muted);
+  }
+
+  .gallery-message:empty {
+    margin: 0;
+  }
+
+  .gallery-message.is-error {
+    color: var(--color-error);
+  }
+
+  /* ── Grid ──────────────────────────────────────── */
+  .gallery-grid {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 3rem 1.5rem;
+    align-items: start;
+  }
+
+  @media (min-width: 48rem) {
     .gallery-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
-  .gallery-item {
-    overflow: hidden;
-    border: 1px solid rgba(161, 161, 170, 0.18);
-    border-radius: 1.4rem;
-    background: rgba(17, 18, 22, 0.94);
+  @media (min-width: 72rem) {
+    .gallery-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
   }
 
-  .gallery-item img {
+  .gallery-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .gallery-item-photo {
     display: block;
     width: 100%;
-    aspect-ratio: 4 / 3;
-    object-fit: cover;
-    background: rgba(24, 24, 27, 0.9);
+    padding: 0;
+    border: 0;
+    background: none;
     cursor: zoom-in;
   }
 
   .gallery-item-copy {
     display: flex;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 1rem;
+    flex-direction: column;
+    gap: 0.4rem;
   }
 
-  .gallery-item-actions {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 0.75rem;
+  .gallery-item-copy .caption {
+    margin: 0;
+  }
+
+  .gallery-item-title {
+    margin: 0;
+    font-weight: 700;
+    font-size: 1.35rem;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+  }
+
+  .gallery-item-desc {
+    margin: 0;
+    color: var(--color-muted);
   }
 
   .gallery-consent {
     display: flex;
-    gap: 0.7rem;
-    align-items: start;
-    margin-top: 0.9rem;
-    color: #d4d4d8;
+    gap: 0.75rem;
+    align-items: flex-start;
+    min-height: 2.75rem;
+    margin-top: 0.4rem;
     line-height: 1.45;
+    cursor: pointer;
   }
 
   .gallery-consent input {
-    margin-top: 0.15rem;
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin: 0.1rem 0 0;
+    accent-color: var(--color-marker);
+    cursor: pointer;
   }
 
-  .gallery-download {
-    align-self: start;
-    border: 1px solid rgba(161, 161, 170, 0.24);
-    border-radius: 999px;
-    padding: 0.62rem 0.9rem;
-    color: #f4f4f5;
-    white-space: nowrap;
-    text-decoration: none;
-    transition: border-color 160ms ease, background 160ms ease, color 160ms ease;
+  .gallery-consent input:disabled {
+    cursor: wait;
   }
 
-  .gallery-download:hover,
-  .gallery-download:focus-visible {
-    border-color: rgba(251, 191, 36, 0.72);
-    background: rgba(251, 191, 36, 0.1);
+  .gallery-item-actions {
+    margin: 0;
   }
 
-  .gallery-download.is-primary {
-    border-color: #fbbf24;
-    background: #fbbf24;
-    color: #111216;
-    font-weight: 700;
-  }
-
-  .gallery-download.is-primary:hover,
-  .gallery-download.is-primary:focus-visible {
-    background: #fcd34d;
-    color: #111216;
-  }
-
-  @media (max-width: 640px) {
-    .gallery-page {
-      padding: 2.6rem 1rem 2.25rem;
+  @media (max-width: 40rem) {
+    .gallery-stage {
+      height: min(62dvh, 32rem);
+      margin-inline: calc(-1 * clamp(1.25rem, 4vw, 3.5rem));
     }
 
-    .gallery-preview-stage {
-      width: calc(100% + 2rem);
-      min-height: 56vh;
-      margin-inline: -1rem;
-      border-radius: 0.9rem;
-      touch-action: pan-y;
+    .gallery-controls .button {
+      flex: 1 1 auto;
     }
 
-    .gallery-preview-stage img {
-      max-height: 62vh;
-    }
-
-    .gallery-preview-nav {
-      width: 2.75rem;
-      height: 2.75rem;
-      font-size: 2rem;
-    }
-
-    .gallery-preview-nav.is-left {
-      left: 0.65rem;
-    }
-
-    .gallery-preview-nav.is-right {
-      right: 0.65rem;
-    }
-
-    .gallery-preview-bar,
-    .gallery-item-copy {
-      display: grid;
-    }
-
-    .gallery-preview-copy h2 {
-      font-size: 1.22rem;
-    }
-
-    .gallery-preview-actions,
-    .gallery-item-actions {
-      justify-content: stretch;
-      align-items: stretch;
-    }
-
-    .gallery-download {
-      width: 100%;
-      text-align: center;
-    }
-
-    .gallery-preview-thumb {
-      width: 4.4rem;
-      border-radius: 0.55rem;
-    }
-  }
-
-  @media (max-width: 420px) {
-    .gallery-shell {
-      gap: 1.4rem;
-    }
-
-    .gallery-preview-stage {
-      min-height: 48vh;
-    }
-
-    .gallery-preview-stage img {
-      max-height: 54vh;
-    }
-
-    .gallery-preview-nav {
-      top: auto;
-      bottom: 0.75rem;
-      transform: none;
-    }
-
-    .gallery-preview-nav:hover,
-    .gallery-preview-nav:focus-visible {
-      transform: scale(1.04);
-    }
-
-    .gallery-preview-thumb {
-      width: 4rem;
+    .gallery-thumb {
+      width: 4.5rem;
     }
   }
 </style>
