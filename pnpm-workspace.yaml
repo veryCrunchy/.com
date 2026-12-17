@@ -1,4 +1,7 @@
 # pnpm 10+ reads settings from here instead of .npmrc; .npmrc stays for older pnpm.
+# pnpm 9 requires a packages list once this file exists; the project itself is the only package.
+packages:
+  - "."
 shamefullyHoist: true
 allowBuilds:
   esbuild: true
