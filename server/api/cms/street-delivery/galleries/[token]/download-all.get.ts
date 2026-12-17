@@ -1,16 +1,14 @@
+import { Readable } from "node:stream";
+import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
+
+import { ZipArchive } from "archiver";
+
 import { readStreetDeliveryGalleryByToken } from "~/server/utils/street-delivery";
 
-const CRC_TABLE = new Uint32Array(256);
-
-for (let index = 0; index < 256; index += 1) {
-  let value = index;
-
-  for (let bit = 0; bit < 8; bit += 1) {
-    value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
-  }
-
-  CRC_TABLE[index] = value >>> 0;
-}
+// Each zip streams originals one at a time, so memory stays flat; this only bounds how
+// many of those long-running downloads the server runs at once.
+const MAX_CONCURRENT_ZIPS = 3;
+let activeZips = 0;
 
 function sanitizeFilename(value: string | null | undefined) {
   const cleaned = String(value || "")
@@ -39,100 +37,6 @@ function uniqueFilename(filename: string, used: Set<string>) {
   const nextFilename = `${basename}-${counter}${extension}`;
   used.add(nextFilename);
   return nextFilename;
-}
-
-function crc32(buffer: Buffer) {
-  let value = 0xffffffff;
-
-  for (const byte of buffer) {
-    value = CRC_TABLE[(value ^ byte) & 0xff] ^ (value >>> 8);
-  }
-
-  return (value ^ 0xffffffff) >>> 0;
-}
-
-function dosDateTime(date = new Date()) {
-  const year = Math.max(date.getFullYear(), 1980);
-  const dosTime = (date.getHours() << 11) | (date.getMinutes() << 5) | Math.floor(date.getSeconds() / 2);
-  const dosDate = ((year - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
-
-  return { dosDate, dosTime };
-}
-
-function uint16(value: number) {
-  const buffer = Buffer.allocUnsafe(2);
-  buffer.writeUInt16LE(value, 0);
-  return buffer;
-}
-
-function uint32(value: number) {
-  const buffer = Buffer.allocUnsafe(4);
-  buffer.writeUInt32LE(value >>> 0, 0);
-  return buffer;
-}
-
-function buildZip(files: Array<{ name: string; data: Buffer }>) {
-  const localParts: Buffer[] = [];
-  const centralParts: Buffer[] = [];
-  const { dosDate, dosTime } = dosDateTime();
-  let offset = 0;
-
-  for (const file of files) {
-    const name = Buffer.from(file.name, "utf8");
-    const checksum = crc32(file.data);
-    const localHeader = Buffer.concat([
-      uint32(0x04034b50),
-      uint16(20),
-      uint16(0x0800),
-      uint16(0),
-      uint16(dosTime),
-      uint16(dosDate),
-      uint32(checksum),
-      uint32(file.data.length),
-      uint32(file.data.length),
-      uint16(name.length),
-      uint16(0),
-      name,
-    ]);
-
-    localParts.push(localHeader, file.data);
-    centralParts.push(Buffer.concat([
-      uint32(0x02014b50),
-      uint16(20),
-      uint16(20),
-      uint16(0x0800),
-      uint16(0),
-      uint16(dosTime),
-      uint16(dosDate),
-      uint32(checksum),
-      uint32(file.data.length),
-      uint32(file.data.length),
-      uint16(name.length),
-      uint16(0),
-      uint16(0),
-      uint16(0),
-      uint16(0),
-      uint32(0),
-      uint32(offset),
-      name,
-    ]));
-
-    offset += localHeader.length + file.data.length;
-  }
-
-  const centralDirectory = Buffer.concat(centralParts);
-  const endRecord = Buffer.concat([
-    uint32(0x06054b50),
-    uint16(0),
-    uint16(0),
-    uint16(files.length),
-    uint16(files.length),
-    uint32(centralDirectory.length),
-    uint32(offset),
-    uint16(0),
-  ]);
-
-  return Buffer.concat([...localParts, centralDirectory, endRecord]);
 }
 
 export default defineEventHandler(async (event) => {
@@ -174,8 +78,52 @@ export default defineEventHandler(async (event) => {
       ),
     }));
 
-  const files = await Promise.all(
-    downloadableEntries.map(async (entry) => {
+  if (!downloadableEntries.length) {
+    throw createError({
+      statusCode: 404,
+      statusMessage: "No downloadable photos found in this gallery.",
+    });
+  }
+
+  if (activeZips >= MAX_CONCURRENT_ZIPS) {
+    throw createError({
+      statusCode: 429,
+      statusMessage: "Too many downloads in progress. Please try again in a minute.",
+    });
+  }
+
+  activeZips += 1;
+
+  let released = false;
+  const release = () => {
+    if (!released) {
+      released = true;
+      activeZips -= 1;
+    }
+  };
+
+  // Photos are already compressed, so store them as-is. ZIP64 kicks in automatically past 4 GB.
+  const archive = new ZipArchive({ store: true });
+  const response = event.node.res;
+  let clientGone = false;
+
+  archive.on("end", release);
+  archive.on("error", release);
+  response.on("close", () => {
+    clientGone = !response.writableFinished;
+    release();
+
+    if (clientGone) {
+      archive.abort();
+    }
+  });
+
+  const writeEntries = async () => {
+    for (const entry of downloadableEntries) {
+      if (clientGone) {
+        return;
+      }
+
       const upstream = await fetch(`${directusUrl}/assets/${encodeURIComponent(entry.assetId)}`, {
         headers: config.directusToken
           ? {
@@ -184,34 +132,30 @@ export default defineEventHandler(async (event) => {
           : undefined,
       });
 
-      if (!upstream.ok) {
-        throw createError({
-          statusCode: upstream.status || 502,
-          statusMessage: "Could not download one of the original assets.",
-        });
+      if (!upstream.ok || !upstream.body) {
+        throw new Error(`Directus returned ${upstream.status} for asset ${entry.assetId}`);
       }
 
-      return {
-        name: entry.filename,
-        data: Buffer.from(await upstream.arrayBuffer()),
-      };
-    })
-  );
+      const entryWritten = new Promise((resolve) => archive.once("entry", resolve));
+      archive.append(Readable.fromWeb(upstream.body as NodeWebReadableStream), { name: entry.filename });
+      await entryWritten;
+    }
 
-  if (!files.length) {
-    throw createError({
-      statusCode: 404,
-      statusMessage: "No downloadable photos found in this gallery.",
-    });
-  }
+    await archive.finalize();
+  };
 
-  const zip = buildZip(files);
   const filename = sanitizeFilename(`${gallery.session.code || "street-gallery"}-photos.zip`);
 
   setHeader(event, "content-type", "application/zip");
-  setHeader(event, "content-length", String(zip.length));
   setHeader(event, "content-disposition", `attachment; filename="${filename}"`);
   setHeader(event, "cache-control", "private, max-age=0, must-revalidate");
 
-  return zip;
+  writeEntries().catch((error) => {
+    // Headers are already sent, so the only honest signal left is cutting the stream short.
+    console.error("[street-delivery] zip download failed", error);
+    archive.abort();
+    response.destroy(error instanceof Error ? error : undefined);
+  });
+
+  return sendStream(event, archive);
 });

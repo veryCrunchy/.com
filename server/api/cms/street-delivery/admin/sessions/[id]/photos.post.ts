@@ -1,9 +1,20 @@
 import { createError, readMultipartFormData } from "h3";
 
-import { uploadStreetDeliveryAdminPhotos } from "~/server/utils/street-delivery";
+import { assertContentLengthWithin, MB } from "~/server/utils/request-limits";
+import {
+  assertStreetDeliveryAdminSignedIn,
+  uploadStreetDeliveryAdminPhotos,
+} from "~/server/utils/street-delivery";
+
+// The studio uploads one photo per request; 30 MB per photo plus multipart overhead.
+const MAX_UPLOAD_BYTES = 31 * MB;
 
 export default defineEventHandler(async (event) => {
   const id = Number(getRouterParam(event, "id"));
+
+  assertContentLengthWithin(event, MAX_UPLOAD_BYTES);
+  await assertStreetDeliveryAdminSignedIn(event);
+
   const parts = await readMultipartFormData(event);
 
   if (!parts) {

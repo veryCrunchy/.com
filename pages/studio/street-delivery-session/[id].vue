@@ -351,22 +351,24 @@
     uploadMessage.value = "";
 
     try {
-      const form = new FormData();
-
-      for (const file of uploadSelection.value) {
+      // One photo per request keeps each body under the server's per-request upload cap.
+      for (const [index, file] of uploadSelection.value.entries()) {
+        const form = new FormData();
         form.append("files", file, file.name);
+        uploadMessage.value = `Uploading ${index + 1} of ${uploadSelection.value.length}…`;
+
+        const response: { session: CmsStreetDeliveryAdminSessionDetail } = await adminFetch(
+          `/api/cms/street-delivery/admin/sessions/${session.value!.id}/photos`,
+          {
+            method: "POST",
+            body: form,
+          }
+        );
+
+        session.value = response.session;
+        syncDraft(response.session);
       }
 
-      const response = await adminFetch<{ session: CmsStreetDeliveryAdminSessionDetail }>(
-        `/api/cms/street-delivery/admin/sessions/${session.value.id}/photos`,
-        {
-          method: "POST",
-          body: form,
-        }
-      );
-
-      session.value = response.session;
-      syncDraft(response.session);
       uploadMessage.value = `Uploaded ${uploadSelection.value.length} photo${uploadSelection.value.length === 1 ? "" : "s"} and linked them to this gallery.`;
       uploadSelection.value = [];
 
@@ -825,7 +827,7 @@
   }
 
   h1 {
-    font-family: "Syne", sans-serif;
+    font-family: var(--font-display);
     font-size: clamp(2rem, 4vw, 3.3rem);
   }
 
