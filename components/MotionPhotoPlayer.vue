@@ -1,5 +1,5 @@
 <script setup lang="ts">
-  import { computed, onBeforeUnmount, ref, watch } from "vue";
+  import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
   import type { CmsAsset, CmsMotionFrame } from "~/types/directus";
 
@@ -17,6 +17,8 @@
       autoplay?: boolean;
       playOnHover?: boolean;
       showOverlayControls?: boolean;
+      /** "eager" preloads the motion frames on mount; "lazy" waits until the player is in view or hovered. */
+      loading?: "lazy" | "eager";
     }>(),
     {
       motionFrames: () => [],
@@ -30,23 +32,11 @@
       autoplay: true,
       playOnHover: false,
       showOverlayControls: true,
+      loading: "lazy",
     }
   );
 
-  // ─── Refs ────────────────────────────────────────────────────────────────────
-
-  const activeIndex = ref(0);
-  const isPlaying = ref(false);
-  const timer = ref<ReturnType<typeof setTimeout> | null>(null);
-  const transitionTimer = ref<ReturnType<typeof setTimeout> | null>(null);
-  const previousFrameIndex = ref<number | null>(null);
-  const isTransitioning = ref(false);
-
-  // Preload tracking
-  const framesReady = ref(false);
-  const isPreloading = ref(false);
-  const pendingPlay = ref(false);
-  const failedSourceIndexes = ref<Record<string, number>>({});
+  const { t } = useI18n();
 
   // ─── Derived ─────────────────────────────────────────────────────────────────
 
@@ -58,12 +48,36 @@
     return props.finalImage ? [...motion, props.finalImage] : motion;
   });
 
+  const hasMotion = computed(() => frames.value.length > 1);
+
+  // ─── Refs ────────────────────────────────────────────────────────────────────
+
+  const rootEl = ref<HTMLElement | null>(null);
+
+  // Starts on the final frame on both server and client, so hydration matches.
+  const activeIndex = ref(Math.max(0, frames.value.length - 1));
+  const isPlaying = ref(false);
+  const timer = ref<ReturnType<typeof setTimeout> | null>(null);
+  const transitionTimer = ref<ReturnType<typeof setTimeout> | null>(null);
+  const previousFrameIndex = ref<number | null>(null);
+  const isTransitioning = ref(false);
+
+  // Preload tracking. Everything here that affects rendering starts in the same
+  // state on server and client and only changes after mount.
+  const framesReady = ref(!hasMotion.value);
+  const isPreloading = ref(false);
+  const pendingPlay = ref(false);
+  const preloadArmed = ref(false);
+  const failedSourceIndexes = ref<Record<string, number>>({});
+  const prefersReducedMotion = ref(false);
+  let preloadGeneration = 0;
+  let observer: IntersectionObserver | null = null;
+
   const currentFrame = computed(() => frames.value[activeIndex.value] || props.finalImage);
   const previousFrame = computed(() => {
     if (previousFrameIndex.value === null) return null;
     return frames.value[previousFrameIndex.value] || null;
   });
-  const hasMotion = computed(() => frames.value.length > 1);
 
   const playbackDurations = computed(() => {
     const lastIndex = frames.value.length - 1;
@@ -91,6 +105,8 @@
   const transitionStyle = computed(() => ({
     "--motion-transition-ms": `${props.transitionMs}ms`,
   }));
+
+  const frameNumber = (value: number) => String(value).padStart(2, "0");
 
   function getFrameSources(frame: CmsAsset | null | undefined) {
     if (!frame) return [];
@@ -182,7 +198,14 @@
   }
 
   function playSequence() {
-    if (!hasMotion.value || !framesReady.value) return;
+    if (!hasMotion.value) return;
+
+    // An explicit play before the frames are in: load them, then play.
+    if (!framesReady.value) {
+      pendingPlay.value = true;
+      armPreload();
+      return;
+    }
 
     clearTimer();
     finishTransition();
@@ -211,11 +234,11 @@
   }
 
   async function preloadAllFrames(): Promise<void> {
-    if (!import.meta.client || frames.value.length === 0) {
-      framesReady.value = true;
+    if (!import.meta.client || !hasMotion.value || framesReady.value || isPreloading.value) {
       return;
     }
 
+    const generation = ++preloadGeneration;
     isPreloading.value = true;
 
     try {
@@ -226,25 +249,61 @@
         })
       );
     } finally {
-      framesReady.value = true;
-      isPreloading.value = false;
+      // The frames changed while this batch was loading; the newer batch owns the state.
+      if (generation === preloadGeneration) {
+        framesReady.value = true;
+        isPreloading.value = false;
 
-      if (pendingPlay.value) {
-        pendingPlay.value = false;
-        playSequence();
+        if (pendingPlay.value) {
+          pendingPlay.value = false;
+          playSequence();
+        }
       }
     }
+  }
+
+  /** Marks the player as wanted (in view, hovered, eager) and loads its frames once. */
+  function armPreload() {
+    preloadArmed.value = true;
+    stopObserving();
+    void preloadAllFrames();
+  }
+
+  function stopObserving() {
+    observer?.disconnect();
+    observer = null;
+  }
+
+  function observeVisibility() {
+    if (!rootEl.value || preloadArmed.value || !hasMotion.value) return;
+
+    if (typeof IntersectionObserver === "undefined") {
+      armPreload();
+      return;
+    }
+
+    stopObserving();
+    observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          armPreload();
+        }
+      },
+      { rootMargin: "200px 0px" }
+    );
+    observer.observe(rootEl.value);
   }
 
   // ─── Hover ────────────────────────────────────────────────────────────────────
 
   function handleMouseEnter() {
-    if (!props.playOnHover || !hasMotion.value) return;
+    if (!props.playOnHover || !hasMotion.value || prefersReducedMotion.value) return;
 
     if (framesReady.value) {
       playSequence();
     } else {
       pendingPlay.value = true;
+      armPreload();
     }
   }
 
@@ -259,29 +318,43 @@
 
   // ─── Lifecycle ────────────────────────────────────────────────────────────────
 
+  function startForCurrentFrames() {
+    if (!hasMotion.value) {
+      framesReady.value = true;
+      return;
+    }
+
+    if (props.autoplay && !prefersReducedMotion.value) {
+      pendingPlay.value = true;
+    }
+
+    if (props.loading === "eager" || props.autoplay || preloadArmed.value) {
+      armPreload();
+    } else {
+      observeVisibility();
+    }
+  }
+
+  onMounted(() => {
+    prefersReducedMotion.value = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    startForCurrentFrames();
+  });
+
   watch(
     () => frames.value.map((frame) => frame.id).join(","),
     () => {
+      preloadGeneration += 1;
       failedSourceIndexes.value = {};
       framesReady.value = false;
+      isPreloading.value = false;
       pendingPlay.value = false;
       jumpToFinalFrame();
-
-      if (!hasMotion.value) {
-        framesReady.value = true;
-        return;
-      }
-
-      if (props.autoplay) {
-        pendingPlay.value = true;
-      }
-
-      preloadAllFrames();
-    },
-    { immediate: true }
+      startForCurrentFrames();
+    }
   );
 
   onBeforeUnmount(() => {
+    stopObserving();
     clearTimer();
     clearTransitionTimer();
   });
@@ -289,6 +362,7 @@
 
 <template>
   <div
+    ref="rootEl"
     class="motion-photo-player"
     :class="{
       'motion-photo-player--active': hasMotion,
@@ -305,8 +379,9 @@
         class="motion-photo-player-image"
         :src="getFrameSrc(currentFrame) || undefined"
         :alt="alt || currentFrame.alt || ''"
+        :loading="loading"
         decoding="async"
-        fetchpriority="high"
+        :fetchpriority="loading === 'eager' ? 'high' : 'auto'"
         @error="handleFrameError(currentFrame)"
       />
 
@@ -315,20 +390,17 @@
         class="motion-photo-player-image motion-photo-player-image--previous"
         :class="{ 'motion-photo-player-image--fading': isTransitioning }"
         :src="getFrameSrc(previousFrame) || undefined"
-        :alt="alt || previousFrame.alt || ''"
+        alt=""
         decoding="async"
         aria-hidden="true"
         @error="handleFrameError(previousFrame)"
       />
     </div>
 
-    <Transition name="motion-loading-fade">
-      <div v-if="isPreloading" class="motion-photo-player-loading" aria-hidden="true" />
-    </Transition>
-
     <div v-if="hasMotion && showOverlayControls" class="motion-photo-player-overlay">
-      <span class="motion-photo-player-badge">
-        {{ isPlaying ? `Frame ${activeIndex + 1} / ${frames.length}` : `Moment sequence · ${frames.length - 1} frames` }}
+      <span class="motion-photo-player-status" aria-live="off">
+        <template v-if="isPlaying">{{ t("viewer.count", { current: frameNumber(activeIndex + 1), total: frameNumber(frames.length) }) }}</template>
+        <template v-else>{{ t("motion.status", frames.length - 1) }}</template>
       </span>
       <button
         type="button"
@@ -336,7 +408,7 @@
         :disabled="isPreloading"
         @click="playSequence"
       >
-        {{ isPreloading ? "Loading…" : "Replay moment" }}
+        {{ isPreloading ? t("motion.loading") : isPlaying ? t("motion.replay") : t("motion.play") }}
       </button>
     </div>
   </div>
@@ -348,18 +420,18 @@
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: linear-gradient(145deg, rgba(10, 14, 18, 0.94), rgba(17, 24, 39, 0.82));
+    background: var(--color-ink-raised);
   }
 
   .motion-photo-player-stage {
     position: relative;
+    height: 100%;
   }
 
   .motion-photo-player-image {
     width: 100%;
     height: 100%;
     display: block;
-    background: rgba(4, 6, 7, 0.82);
   }
 
   .motion-photo-player--contain .motion-photo-player-image {
@@ -370,19 +442,9 @@
     object-fit: cover;
   }
 
-  .motion-photo-player--contain .motion-photo-player-stage {
-    height: 100%;
-  }
-
-  .motion-photo-player--cover .motion-photo-player-stage {
-    height: 100%;
-  }
-
   .motion-photo-player-image--previous {
     position: absolute;
     inset: 0;
-    width: 100%;
-    height: 100%;
     z-index: 1;
     pointer-events: none;
     opacity: 1;
@@ -394,79 +456,49 @@
     opacity: 0;
   }
 
+  /* A plain mono strip along the bottom edge of the frame. */
   .motion-photo-player-overlay {
     position: absolute;
-    inset: auto 1rem 1rem 1rem;
+    inset: auto 0 0 0;
+    z-index: 2;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
     flex-wrap: wrap;
-    z-index: 2;
+    gap: 0 1rem;
+    padding: 0 0.85rem;
+    background: var(--color-scrim);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: var(--color-paper);
   }
 
-  .motion-photo-player-badge,
-  .motion-photo-player-button {
-    border-radius: 999px;
-    backdrop-filter: blur(12px);
-  }
-
-  .motion-photo-player-badge {
-    padding: 0.45rem 0.72rem;
-    border: 1px solid rgba(148, 163, 184, 0.22);
-    background: rgba(4, 6, 7, 0.68);
-    color: #d1fae5;
-    font-size: 0.72rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+  .motion-photo-player-status {
+    padding: 0.6rem 0;
+    color: var(--color-muted);
   }
 
   .motion-photo-player-button {
-    border: 1px solid rgba(74, 222, 128, 0.24);
-    background: rgba(34, 197, 94, 0.12);
-    color: #dcfce7;
-    padding: 0.5rem 0.85rem;
-    font-size: 0.78rem;
+    min-height: 2.75rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-paper);
+    font: inherit;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
     cursor: pointer;
   }
 
-  .motion-photo-player-loading {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    z-index: 3;
-    border-radius: inherit;
-    background: linear-gradient(
-      110deg,
-      transparent 0%,
-      rgba(74, 222, 128, 0.04) 40%,
-      rgba(74, 222, 128, 0.09) 50%,
-      rgba(74, 222, 128, 0.04) 60%,
-      transparent 100%
-    );
-    background-size: 240% 100%;
-    animation: motion-player-shimmer 1.4s linear infinite;
-  }
-
-  @keyframes motion-player-shimmer {
-    from { background-position: 200% 0; }
-    to   { background-position: -200% 0; }
-  }
-
-  .motion-loading-fade-enter-active,
-  .motion-loading-fade-leave-active {
-    transition: opacity 0.25s ease;
-  }
-
-  .motion-loading-fade-enter-from,
-  .motion-loading-fade-leave-to {
-    opacity: 0;
+  .motion-photo-player-button:hover {
+    text-decoration-color: var(--color-marker);
   }
 
   .motion-photo-player-button:disabled {
-    opacity: 0.6;
+    color: var(--color-faint);
+    text-decoration: none;
     cursor: default;
   }
-
-
-  </style>
+</style>

@@ -1,0 +1,32 @@
+{
+  "skipToContent": "Naar de inhoud",
+  "nav": {
+    "label": "Hoofdmenu",
+    "work": "werk",
+    "photos": "foto's",
+    "blog": "blog",
+    "about": "over mij",
+    "contact": "contact",
+    "support": "steun"
+  },
+  "language": {
+    "label": "Taal",
+    "switchTo": "Schakel naar {language}"
+  },
+  "colophon": {
+    "text": "colofon — gezet in Bricolage Grotesque en IBM Plex Mono. Gebouwd met Nuxt, Directus en GSAP;",
+    "source": "broncode op GitHub"
+  },
+  "error": {
+    "notFound": "die pagina is er niet. misschien was hij er ook nooit.",
+    "server": "er ging iets mis aan mijn kant, niet aan de jouwe. wacht even en probeer het opnieuw.",
+    "other": "dat werkte niet. de link klopt misschien niet, of ik heb iets veranderd.",
+    "titleNotFound": "niet gevonden",
+    "titleBroken": "er ging iets mis",
+    "try": "probeer",
+    "or": "of",
+    "home": "home",
+    "photos": "foto's",
+    "writing": "blog"
+  }
+}

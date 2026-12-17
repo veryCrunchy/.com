@@ -995,7 +995,7 @@
 
   .ingest-hero h1 {
     margin-top: 0.7rem;
-    font-family: "Syne", sans-serif;
+    font-family: var(--font-display);
     font-size: clamp(2.8rem, 6vw, 4.8rem);
     line-height: 0.95;
     letter-spacing: -0.05em;
@@ -1291,7 +1291,7 @@
   .ingest-card h2 {
     margin-top: 0.4rem;
     color: #f8fafc;
-    font-family: "Syne", sans-serif;
+    font-family: var(--font-display);
     font-size: 1.5rem;
     line-height: 1.05;
   }

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+  import { computed, onBeforeUnmount, onMounted, ref, watch, type WatchStopHandle } from "vue";
+
   import Lanyard, {
     type Activity,
     type ActivityData,
@@ -6,25 +8,35 @@
     type Profile,
     type Timestamps,
   } from "~/src/lanyard";
+
+  const { t, te } = useI18n();
   const route = useRoute();
   const id = route.params.id as string;
-  const currentTime = ref(Date.now());
-  const data = ref<ActivityData>();
-  const activities = ref<Activity[]>();
-  await (await fetch(`https://api.lanyard.rest/v1/users/${id}`))
-    .json()
-    .then((d: { data: ActivityData }) => {
-      if (!d.data) return;
-      data.value = d.data;
-      activities.value = d.data.activities.filter((a) => a.type !== 4);
-    });
-  const { data: profile } = await useFetch<{
-    user: Profile;
-  }>(`https://dcdn.dstn.to/profile/${id}`, {
-    server: true,
+
+  // Starts at 0 on both server and client so hydration matches; the clock starts on mount.
+  const currentTime = ref(0);
+
+  const { data: presence } = await useFetch<{ success: boolean; data?: ActivityData }>(
+    `https://api.lanyard.rest/v1/users/${encodeURIComponent(id)}`,
+    { key: `lanyard-presence-${id}`, timeout: 8000 }
+  );
+  const { data: profile } = await useFetch<{ user: Profile }>(
+    `https://dcdn.dstn.to/profile/${encodeURIComponent(id)}`,
+    { key: `lanyard-profile-${id}`, timeout: 8000 }
+  );
+
+  // Live updates from the socket replace the server-rendered snapshot.
+  const live = ref<ActivityData>();
+  const data = computed<ActivityData | undefined>(() => live.value ?? presence.value?.data ?? undefined);
+  const activities = computed<Activity[]>(() => (data.value?.activities ?? []).filter((a) => a.type !== 4));
+
+  const displayName = computed(() =>
+    data.value ? data.value.discord_user.global_name ?? data.value.discord_user.username : ""
+  );
+
+  useSeoMeta({
+    title: () => (displayName.value ? t("lanyard.seoTitle", { name: displayName.value }) : t("lanyard.seoTitleFallback")),
   });
-  let LanyardSocket: globalThis.Ref<WebSocket>;
-  let timerInterval: NodeJS.Timeout;
 
   const showUserCard = useCookie("showUserCard", {
     default: () => true,
@@ -34,101 +46,141 @@
     showUserCard.value = !showUserCard.value;
   };
 
-  onMounted(async () => {
-    const lanyard = await Lanyard(id as string);
+  let lanyard: ReturnType<typeof Lanyard> | undefined;
+  let stopLiveWatch: WatchStopHandle | undefined;
+  let timerInterval: ReturnType<typeof setInterval> | undefined;
 
-    LanyardSocket = lanyard.socket;
-
-    watch(lanyard.data, (newData) => {
-      if (newData) data.value = newData;
-      activities.value = newData?.activities.filter((a) => a.type !== 4);
-    });
-
+  onMounted(() => {
+    currentTime.value = Date.now();
     timerInterval = setInterval(() => (currentTime.value = Date.now()), 500);
+
+    lanyard = Lanyard(id);
+    stopLiveWatch = watch(lanyard.data, (newData) => {
+      if (newData?.discord_user) live.value = newData;
+    });
   });
 
   onBeforeUnmount(() => {
-    clearInterval(timerInterval);
-    LanyardSocket.value.close();
+    if (timerInterval !== undefined) clearInterval(timerInterval);
+    stopLiveWatch?.();
+    lanyard?.dispose();
   });
 
   const ActivityType: { [key: number]: string } = {
-    0: "Playing",
-    1: "Streaming",
-    2: "Listening to",
-    3: "Watching",
-    5: "Competing in",
-    6: "Right now, I'm -",
+    0: "playing",
+    1: "streaming",
+    2: "listening",
+    3: "watching",
+    5: "competing",
+    6: "hang",
   };
   function getActivityType(key: number): string {
-    return ActivityType[key] || "";
+    const type = ActivityType[key];
+    return type ? t(`lanyard.activity.${type}`) : "";
   }
+
+  const statusText = (status: ActivityData["discord_status"]) => t(`lanyard.status.${status}`);
+
+  const platforms = computed(() => {
+    if (!data.value) return "";
+    return [
+      data.value.active_on_discord_desktop && t("lanyard.platform.desktop"),
+      data.value.active_on_discord_mobile && t("lanyard.platform.mobile"),
+      data.value.active_on_discord_web && t("lanyard.platform.web"),
+    ]
+      .filter(Boolean)
+      .join(", ");
+  });
 
   const Avatar = computed(() => {
     let avi = "embed/avatars/2.png";
     if (data.value) {
       const { discord_user } = data.value;
-      if (data.value?.discord_user.avatar)
-        avi = `avatars/${discord_user.id}/${discord_user.avatar}.png`;
+      if (discord_user.avatar) avi = `avatars/${discord_user.id}/${discord_user.avatar}.png?size=256`;
     }
     return `https://cdn.discordapp.com/${avi}`;
   });
 
-  const hangText: { [key: string]: string } = {
-    eating: "Grubbin",
-    gaming: "GAMING",
-    chilling: "Chilling",
-    focusing: "In the zone",
-    brb: "Gonna BRB",
-    "in-transit": "Wandering IRL",
-    watching: "Watchin' stuff",
-  };
+  const bannerStyle = computed(() => {
+    const user = profile.value?.user;
+    if (!data.value || !user || (!user.banner && !user.banner_color)) return null;
 
-  const getAssetImageUrl = (
-    applicationId: string | number,
-    asset: string | Emoji | undefined
-  ) => {
+    return {
+      backgroundImage: user.banner
+        ? `url('https://dcdn.dstn.to/banners/${data.value.discord_user.id}?size=600')`
+        : undefined,
+      backgroundColor: user.banner_color || undefined,
+    };
+  });
+
+  /** Hang status ids mapped to their message keys. */
+  const hangKeys: { [key: string]: string } = {
+    eating: "eating",
+    gaming: "gaming",
+    chilling: "chilling",
+    focusing: "focusing",
+    brb: "brb",
+    "in-transit": "inTransit",
+    watching: "watching",
+  };
+  function hangText(state: string): string | undefined {
+    const key = hangKeys[state];
+    return key && te(`lanyard.hang.${key}`) ? t(`lanyard.hang.${key}`) : undefined;
+  }
+
+  const getAssetImageUrl = (applicationId: string | number, asset: string | Emoji | undefined) => {
     if (asset && typeof asset !== "string")
-      return `https://cdn.discordapp.com/emojis/${asset.id}.${
-        asset.animated ? "gif" : "webp"
-      }?quality=lossless `;
+      return `https://cdn.discordapp.com/emojis/${asset.id}.${asset.animated ? "gif" : "webp"}?quality=lossless`;
     if (applicationId === 6) {
       return `/discord/hang/${asset}.svg`;
     }
 
-    if (!asset)
-      return `https://dcdn.dstn.to/app-icons/${applicationId}?size=600`;
+    if (!asset) return `https://dcdn.dstn.to/app-icons/${applicationId}?size=600`;
     if (asset.startsWith("mp:external")) {
       const externalUrl = asset.replace("mp:", "");
-      const discordCdnUrl = `https://media.discordapp.net/${externalUrl}`;
-      return discordCdnUrl;
+      return `https://media.discordapp.net/${externalUrl}`;
     }
 
     if (asset.startsWith("spotify:")) {
       const externalUrl = asset.replace("spotify:", "");
-      const discordCdnUrl = `https://i.scdn.co/image/${externalUrl}`;
-      return discordCdnUrl;
+      return `https://i.scdn.co/image/${externalUrl}`;
     }
 
-    const baseUrl = "https://cdn.discordapp.com/app-assets/";
-    const imageUrl = `${baseUrl}${applicationId}/${asset}.png?size=600`;
-    return imageUrl;
+    return `https://cdn.discordapp.com/app-assets/${applicationId}/${asset}.png?size=600`;
   };
 
-  onUnmounted(() => {
-    clearInterval(timerInterval);
-  });
+  function largeImageUrl(activity: Activity) {
+    return getAssetImageUrl(
+      activity.application_id ?? activity.type,
+      activity.assets?.large_image ?? activity.assets?.small_image ?? activity.emoji ?? activity.state
+    );
+  }
+
+  /** Details first, then state (hang statuses translated, "custom" hidden). */
+  function activityLines(activity: Activity): string[] {
+    const state =
+      activity.state && (activity.type !== 6 || activity.state !== "custom")
+        ? activity.type === 6
+          ? hangText(activity.state) ?? activity.state
+          : activity.state
+        : "";
+
+    return [activity.details, state].filter((line): line is string => Boolean(line));
+  }
+
+  function largeImageAlt(activity: Activity) {
+    if (activity.assets?.large_text) return activity.assets.large_text;
+    if (activity.type === 6) return activityLines(activity)[0] || activity.name;
+    return activity.emoji?.name || activity.name;
+  }
 
   const formatTime = (time: Date) =>
-    `${
-      time.getUTCHours()
-        ? time.getUTCHours().toString().padStart(2, "0") + ":"
-        : ""
-    }${time.getUTCMinutes().toString().padStart(2, "0")}:${time
-      .getUTCSeconds()
+    `${time.getUTCHours() ? time.getUTCHours().toString().padStart(2, "0") + ":" : ""}${time
+      .getUTCMinutes()
       .toString()
-      .padStart(2, "0")}`;
-  const getTime = computed(() => (timestamps: Timestamps): string => {
+      .padStart(2, "0")}:${time.getUTCSeconds().toString().padStart(2, "0")}`;
+
+  function getTime(timestamps: Timestamps): string {
     let { start, end } = timestamps;
     start = Math.round(start / 10) * 10;
     end = Math.round(end / 10) * 10;
@@ -136,10 +188,14 @@
     if (end <= currentTime.value) end = currentTime.value;
 
     let elapsedTime = new Date(currentTime.value - start);
-    let text = "elapsed";
-    if (end) (elapsedTime = new Date(end - currentTime.value)), (text = "left");
-    return `${formatTime(elapsedTime)} ${text}`;
-  });
+    let key = "lanyard.elapsed";
+    if (end) {
+      elapsedTime = new Date(end - currentTime.value);
+      key = "lanyard.left";
+    }
+    return t(key, { time: formatTime(elapsedTime) });
+  }
+
   const getTimeProgress = (timestamps?: Timestamps) => {
     if (!timestamps) return null;
     let { start, end } = timestamps;
@@ -148,244 +204,289 @@
     const endTime = new Date(end - start);
     const calc = ((elapsedTime.getTime() / endTime.getTime()) * 10000) / 100;
     return {
-      start: formatTime(
-        new Date(Math.min(elapsedTime.getTime(), endTime.getTime()))
-      ),
+      start: formatTime(new Date(Math.min(elapsedTime.getTime(), endTime.getTime()))),
       end: formatTime(endTime),
       completion: Math.min(calc, 100),
     };
   };
-  const needsMask = computed(
-    () => (si: string | undefined) =>
-      si
-        ? `mask-image: radial-gradient(
-                    circle 20px at calc(100% - 12px) calc(100% - 12px),
-                    transparent 19px,
-                    #000 0
-                  );
-                  -webkit-mask-image: radial-gradient(
-                    circle 20px at calc(100% - 12px) calc(100% - 12px),
-                    transparent 19px,
-                    #000 0
-                  )`
-        : ""
-  );
 </script>
 
 <template>
-  <main
-    class="flex min-h-screen flex-col items-center justify-center bg-[#171717] bg-gradient-to-br from-[#0d0822]/5 to-[#1a0a2a]/10 text-white"
-  >
-    <div class="m-5 w-[95vw] max-w-[27.5rem] space-y-5">
-      <div
-        v-if="showUserCard && data?.discord_user"
-        class="bg-primary rounded-md"
-      >
-        <!--  viewBox="0 0 600 212" -->
-        <svg class="rounded-t-md" viewBox="0 0 600 278">
-          <mask id="pfp_cutout">
-            <rect fill="white" x="0" y="0" width="100%" height="100%"></rect>
-            <circle fill="black" cx="82" cy="207" r="68"></circle>
-          </mask>
-          <mask id="pfp_rounded">
-            <rect fill="black" x="0" y="0" width="100%" height="100%"></rect>
-            <circle fill="white" cx="82" cy="207" r="62"></circle>
-          </mask>
-
-          <foreignObject
-            x="0"
-            y="0"
-            width="100%"
-            height="212"
-            mask="url(#pfp_cutout)"
-            ><div
-              class="h-full w-full bg-cover bg-center"
-              :style="`
-              background-image: url('https://dcdn.dstn.to/banners/${data.discord_user?.id}?size=600');
-              background-color: ${profile?.user?.banner_color};
-           `"
-            >
-              <div
-                class="absolute right-3 top-3 rounded-full bg-black/30 p-2 transition-colors duration-200 hover:cursor-pointer hover:bg-black/50"
-                aria-label="Edit Profile"
-                role="button"
-                @click="toggleShowUserCard"
-              >
-                <svg
-                  width="24"
-                  height="24"
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 640 512"
-                  ><path
-                    d="M38.8 5.1C28.4-3.1 13.3-1.2 5.1 9.2S-1.2 34.7 9.2 42.9l592 464c10.4 8.2 25.5 6.3 33.7-4.1s6.3-25.5-4.1-33.7L525.6 386.7c39.6-40.6 66.4-86.1 79.9-118.4c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C465.5 68.8 400.8 32 320 32c-68.2 0-125 26.3-169.3 60.8L38.8 5.1zm151 118.3C226 97.7 269.5 80 320 80c65.2 0 118.8 29.6 159.9 67.7C518.4 183.5 545 226 558.6 256c-12.6 28-36.6 66.8-70.9 100.9l-53.8-42.2c9.1-17.6 14.2-37.5 14.2-58.7c0-70.7-57.3-128-128-128c-32.2 0-61.7 11.9-84.2 31.5l-46.1-36.1zM394.9 284.2l-81.5-63.9c4.2-8.5 6.6-18.2 6.6-28.3c0-5.5-.7-10.9-2-16c.7 0 1.3 0 2 0c44.2 0 80 35.8 80 80c0 9.9-1.8 19.4-5.1 28.2zm51.3 163.3l-41.9-33C378.8 425.4 350.7 432 320 432c-65.2 0-118.8-29.6-159.9-67.7C121.6 328.5 95 286 81.4 256c8.3-18.4 21.5-41.5 39.4-64.8L83.1 161.5C60.3 191.2 44 220.8 34.5 243.7c-3.3 7.9-3.3 16.7 0 24.6c14.9 35.7 46.2 87.7 93 131.1C174.5 443.2 239.2 480 320 480c47.8 0 89.9-12.9 126.2-32.5zm-88-69.3L302 334c-23.5-5.4-43.1-21.2-53.7-42.3l-56.1-44.2c-.2 2.8-.3 5.6-.3 8.5c0 70.7 57.3 128 128 128c13.3 0 26.1-2 38.2-5.8z"
-                /></svg>
-              </div>
-            </div>
-          </foreignObject>
-          <text
-            x="155"
-            y="240"
-            class="font-poppins select-none font-semibold"
-            font-size="20"
-            fill="white"
+  <main class="page lanyard">
+    <template v-if="data?.discord_user">
+      <section v-if="showUserCard" id="lanyard-card" class="profile">
+        <div v-if="bannerStyle" class="profile-banner" :style="bannerStyle" aria-hidden="true" />
+        <div class="profile-row">
+          <img
+            :src="Avatar"
+            :alt="t('lanyard.avatarAlt', { name: displayName })"
+            class="profile-avatar"
+            width="128"
+            height="128"
           >
-            {{ data.discord_user.global_name ?? data.discord_user.username }}
-          </text>
-          <text
-            x="155"
-            y="260"
-            class="font-poppins select-none text-sm font-normal"
-            font-size="20"
-            fill="gray"
-          >
-            {{ data.discord_user.username }}
-          </text>
-
-          <image
-            mask="url(#pfp_rounded)"
-            :href="Avatar"
-            :x="19.5"
-            :y="144.5"
-            width="125"
-            height="125"
-          ></image>
-        </svg>
-      </div>
-      <div
-        class="ml-auto w-fit rounded-full bg-primary p-2 transition-colors duration-200 hover:cursor-pointer hover:bg-black/50"
-        aria-label="Edit Profile"
-        role="button"
-        v-if="!showUserCard"
-        @click="toggleShowUserCard"
-      >
-        <svg
-          width="20"
-          height="20"
-          xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 640 512"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512">
-            <path
-              d="M288 32c-80.8 0-145.5 36.8-192.6 80.6C48.6 156 17.3 208 2.5 243.7c-3.3 7.9-3.3 16.7 0 24.6C17.3 304 48.6 356 95.4 399.4C142.5 443.2 207.2 480 288 480s145.5-36.8 192.6-80.6c46.8-43.5 78.1-95.4 93-131.1c3.3-7.9 3.3-16.7 0-24.6c-14.9-35.7-46.2-87.7-93-131.1C433.5 68.8 368.8 32 288 32zM144 256a144 144 0 1 1 288 0 144 144 0 1 1 -288 0zm144-64c0 35.3-28.7 64-64 64c-7.1 0-13.9-1.2-20.3-3.3c-5.5-1.8-11.9 1.6-11.7 7.4c.3 6.9 1.3 13.8 3.2 20.7c13.7 51.2 66.4 81.6 117.6 67.9s81.6-66.4 67.9-117.6c-11.1-41.5-47.8-69.4-88.6-71.1c-5.8-.2-9.2 6.1-7.4 11.7c2.1 6.4 3.3 13.2 3.3 20.3z"
-            />
-          </svg>
-        </svg>
-      </div>
-      <div v-if="activities?.length" class="space-y-5 rounded-md bg-primary p-5">
-        <div v-for="activity in activities" :key="activity.id">
-          <div class="font-poppins items-center text-gray-200">
-            <h1
-              class="mb-1 h-[1.3rem] truncate text-sm leading-5 font-bold uppercase max-sm:hidden"
-              :title="activity.name"
-            >
-              {{ getActivityType(activity.type) }} {{ activity.name }}
-            </h1>
-            <div class="flex items-center max-sm:text-sm">
-              <div class="size-20 sm:size-25 relative">
-                <NuxtImg
-                  :title="activity.assets?.large_text"
-                  svg="true"
-                  width="100"
-                  height="100"
-                  :src="
-                    getAssetImageUrl(
-                      activity.application_id ?? activity.type,
-                      activity.assets?.large_image ??
-                        activity.assets?.small_image ??
-                        activity.emoji ??
-                        activity.state
-                    )
-                  "
-                  :style="needsMask(activity.assets?.small_image)"
-                  class="rounded-md size-20 sm:size-25 object-cover"
-                >
-                </NuxtImg>
-
-                <NuxtImg
-                  :title="activity.assets?.small_text"
-                  width="25"
-                  height="25"
-                  v-if="activity.assets?.small_image"
-                  :src="
-                    getAssetImageUrl(
-                      activity.application_id,
-                      activity.assets?.small_image
-                    )
-                  "
-                  class="size-8 rounded-full absolute -right-1 -bottom-1"
-                ></NuxtImg>
-              </div>
-              <div
-                class="my-auto ml-2.5 w-[calc(100%_-_5.6rem)] space-y-[0.05rem] sm:ml-5 sm:w-[calc(100%_-_7.5rem)]"
-              >
-                <h1
-                  class="h-[1.3rem] truncate leading-5 font-semibold max-sm:hidden"
-                  :title="activity.name"
-                >
-                  {{ getActivityType(activity.type) }}
-                  {{ activity.type == 6 ? null : activity.name }}
-                </h1>
-                <p
-                  v-if="activity.details"
-                  :title="activity.details"
-                  class="h-[1.3rem] truncate leading-5"
-                >
-                  {{ activity.details }}
-                </p>
-                <p
-                  v-if="
-                    activity.state &&
-                    (activity.type !== 6 || activity.state !== 'custom')
-                  "
-                  :title="activity.state"
-                  class="h-[1.3rem] truncate leading-5"
-                >
-                  {{
-                    activity.type == 6
-                      ? hangText[activity.state]
-                      : activity.state
-                  }}
-                </p>
-                <div v-if="activity.timestamps" class="h-fit">
-                  <div
-                    v-if="activity.timestamps.start && activity.timestamps.end"
-                  >
-                    <div class="mt-1 h-1 w-full rounded-md bg-secondary">
-                      <div
-                        :style="`width: ${
-                          getTimeProgress(activity.timestamps)?.completion
-                        }%`"
-                        class="h-full rounded-md bg-gray-200 transition-[width] duration-500 ease-linear"
-                      ></div>
-                    </div>
-                    <div class="flex h-[1.05rem] justify-between space-x-1 text-sm">
-                      <p>
-                        {{ getTimeProgress(activity.timestamps)?.start }}
-                      </p>
-                      <p>
-                        {{ getTimeProgress(activity.timestamps)?.end }}
-                      </p>
-                    </div>
-                  </div>
-                  <div v-else>
-                    <p class="h-[1.3rem] truncate leading-5">
-                      {{ getTime(activity.timestamps) }}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div v-if="activity.buttons && false" class="space-y-2 mt-4">
-              <div
-                v-for="button in activity.buttons"
-                class="flex h-8 min-w-20 items-center justify-center rounded-md bg-secondary px-4 text-dim text-nowrap"
-              >
-                {{ button }}
-              </div>
-            </div>
+          <div class="profile-text">
+            <h1 class="page-title profile-name">{{ displayName }}</h1>
+            <p class="section-meta">
+              @{{ data.discord_user.username }} ·
+              <i18n-t keypath="lanyard.statusOn" scope="global">
+                <template #status>{{ statusText(data.discord_status) }}</template>
+                <template #discord><span class="brand-discord">discord</span></template>
+              </i18n-t><template v-if="platforms"> · {{ platforms }}</template>
+            </p>
           </div>
         </div>
-      </div>
-    </div>
+      </section>
+      <h1 v-else class="sr-only">{{ displayName }}</h1>
+
+      <p class="card-toggle">
+        <button
+          type="button"
+          class="button"
+          :aria-expanded="showUserCard ? 'true' : 'false'"
+          @click="toggleShowUserCard"
+        >
+          {{ showUserCard ? t("lanyard.hideCard") : t("lanyard.showCard") }}
+        </button>
+      </p>
+
+      <section class="activities" aria-labelledby="activities-title">
+        <h2 id="activities-title" class="section-title">{{ t("lanyard.rightNow") }}</h2>
+
+        <ul v-if="activities.length" class="activity-list">
+          <li v-for="activity in activities" :key="activity.id" class="activity">
+            <div class="activity-art">
+              <img
+                :src="largeImageUrl(activity)"
+                :alt="largeImageAlt(activity)"
+                :title="activity.assets?.large_text"
+                class="activity-image"
+                width="96"
+                height="96"
+                loading="lazy"
+                decoding="async"
+              >
+              <img
+                v-if="activity.assets?.small_image"
+                :src="getAssetImageUrl(activity.application_id, activity.assets.small_image)"
+                :alt="activity.assets.small_text || ''"
+                :title="activity.assets.small_text"
+                class="activity-badge"
+                width="32"
+                height="32"
+                loading="lazy"
+                decoding="async"
+              >
+            </div>
+
+            <div class="activity-text">
+              <p class="label activity-kind">
+                {{ getActivityType(activity.type) }}
+                <span
+                  v-if="activity.type !== 6"
+                  :class="{ 'brand-spotify': activity.name === 'Spotify' }"
+                >{{ activity.name }}</span>
+              </p>
+              <p class="activity-title" :title="activityLines(activity)[0] || activity.name">
+                {{ activityLines(activity)[0] || activity.name }}
+              </p>
+              <p v-if="activityLines(activity)[1]" class="activity-state" :title="activityLines(activity)[1]">
+                {{ activityLines(activity)[1] }}
+              </p>
+
+              <template v-if="activity.timestamps && currentTime">
+                <div v-if="activity.timestamps.start && activity.timestamps.end" class="activity-progress">
+                  <span class="progress-track" aria-hidden="true">
+                    <span
+                      class="progress-fill"
+                      :style="{ width: `${getTimeProgress(activity.timestamps)?.completion}%` }"
+                    />
+                  </span>
+                  <span class="label progress-times">
+                    <span>{{ getTimeProgress(activity.timestamps)?.start }}</span>
+                    <span>{{ getTimeProgress(activity.timestamps)?.end }}</span>
+                  </span>
+                </div>
+                <p v-else class="label">{{ getTime(activity.timestamps) }}</p>
+              </template>
+            </div>
+          </li>
+        </ul>
+        <p v-else class="section-meta">{{ t("lanyard.idle") }}</p>
+      </section>
+    </template>
+
+    <template v-else>
+      <h1 class="page-title">{{ t("lanyard.emptyTitle") }}</h1>
+      <p class="page-lede empty-lede">{{ t("lanyard.emptyLede") }}</p>
+      <p class="section-meta">
+        <i18n-t keypath="lanyard.emptyHint" scope="global">
+          <template #server>
+            <a href="https://discord.gg/lanyard" target="_blank" rel="noopener">{{ t("lanyard.emptyServer") }}</a>
+          </template>
+        </i18n-t>{{ " " }}
+        <NuxtLink to="/" class="text-link">{{ t("lanyard.backHome") }}</NuxtLink>
+      </p>
+    </template>
   </main>
 </template>
+
+<style scoped>
+  .lanyard {
+    max-width: 56rem;
+  }
+
+  /* ── Profile ───────────────────────────────────── */
+  .profile-banner {
+    aspect-ratio: 600 / 212;
+    background-size: cover;
+    background-position: center;
+    margin-bottom: 1.5rem;
+  }
+
+  .profile-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 1.25rem 1.75rem;
+  }
+
+  .profile-avatar {
+    width: clamp(5rem, 14vw, 8rem);
+    height: auto;
+    aspect-ratio: 1;
+    object-fit: cover;
+    display: block;
+    background: var(--color-rule);
+  }
+
+  .profile-text {
+    flex: 1 1 18rem;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+
+  .profile-name {
+    font-size: clamp(2.75rem, 8vw, 6.5rem);
+  }
+
+  /* Discord blurple is under 4.5:1 on ink, so it only marks the word, never colours it. */
+  .brand-discord {
+    color: var(--color-paper);
+    text-decoration: underline;
+    text-decoration-color: #5865f2;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.2em;
+  }
+
+  .brand-spotify {
+    color: #1ed760;
+  }
+
+  .card-toggle {
+    margin: 1.75rem 0 clamp(3.5rem, 7vw, 5.5rem);
+  }
+
+  /* ── Activities ────────────────────────────────── */
+  .activity-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-bottom: 1px solid var(--color-rule);
+  }
+
+  .activity {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 1.25rem;
+    padding: 1.4rem 0;
+    border-top: 1px solid var(--color-rule);
+  }
+
+  .activity-art {
+    position: relative;
+    width: clamp(4.5rem, 16vw, 6rem);
+    aspect-ratio: 1;
+  }
+
+  .activity-image {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    background: var(--color-rule);
+  }
+
+  .activity-badge {
+    position: absolute;
+    right: -0.4rem;
+    bottom: -0.4rem;
+    width: 2rem;
+    height: 2rem;
+    object-fit: cover;
+    background: var(--color-ink);
+    outline: 3px solid var(--color-ink);
+  }
+
+  .activity-text {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .activity-kind {
+    color: var(--color-muted);
+  }
+
+  .activity-title,
+  .activity-state {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .activity-title {
+    font-weight: 700;
+    font-size: clamp(1.25rem, 2.4vw, 1.6rem);
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+
+  .activity-state {
+    color: var(--color-muted);
+  }
+
+  .activity-progress {
+    margin-top: 0.6rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+
+  .progress-track {
+    display: block;
+    height: 2px;
+    background: var(--color-rule);
+  }
+
+  .progress-fill {
+    display: block;
+    height: 100%;
+    background: var(--color-paper);
+    transition: width 0.5s linear;
+  }
+
+  .progress-times {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  .empty-lede {
+    margin: 2rem 0 1rem;
+  }
+</style>

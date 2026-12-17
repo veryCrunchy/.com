@@ -7,10 +7,12 @@ import {
 } from "~/server/utils/directus";
 
 export default defineEventHandler(async (event) => {
-  const [site, recentPosts, recentPhotos, projects, chapters] = await Promise.all([
+  const [site, recentPosts, recentPhotos, highlights, projects, chapters] = await Promise.all([
     readDirectusSiteSettings(event),
     readDirectusPosts(event, { limit: 3 }),
     readDirectusPhotos(event, { limit: 6 }),
+    // Photos marked "featured" in Directus are the handpicked homepage highlights.
+    readDirectusPhotos(event, { featured: true, limit: 9 }),
     readDirectusProjects(event),
     readDirectusChapters(event),
   ]);
@@ -19,6 +21,7 @@ export default defineEventHandler(async (event) => {
     site,
     recentPosts,
     recentPhotos,
+    highlights,
     projects,
     chapters,
   };

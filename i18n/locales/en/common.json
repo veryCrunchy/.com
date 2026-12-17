@@ -1,0 +1,32 @@
+{
+  "skipToContent": "Skip to content",
+  "nav": {
+    "label": "Primary",
+    "work": "work",
+    "photos": "photos",
+    "blog": "blog",
+    "about": "about",
+    "contact": "contact",
+    "support": "support"
+  },
+  "language": {
+    "label": "Language",
+    "switchTo": "Switch to {language}"
+  },
+  "colophon": {
+    "text": "colophon — set in Bricolage Grotesque and IBM Plex Mono. Built with Nuxt, Directus and GSAP;",
+    "source": "source on GitHub"
+  },
+  "error": {
+    "notFound": "that page isn't here. maybe it never was.",
+    "server": "something broke on my side, not yours. give it a minute and try again.",
+    "other": "that didn't work. the link might be wrong, or I changed something.",
+    "titleNotFound": "not found",
+    "titleBroken": "something broke",
+    "try": "try",
+    "or": "or",
+    "home": "home",
+    "photos": "photos",
+    "writing": "writing"
+  }
+}

@@ -1,0 +1,87 @@
+{
+  "lanyard": {
+    "seoTitle": "{name} op Discord",
+    "seoTitleFallback": "Discord-status",
+    "avatarAlt": "Discord-avatar van {name}",
+    "statusOn": "{status} op {discord}",
+    "status": {
+      "online": "online",
+      "idle": "afwezig",
+      "dnd": "niet storen",
+      "offline": "offline"
+    },
+    "platform": {
+      "desktop": "desktop",
+      "mobile": "mobiel",
+      "web": "web"
+    },
+    "hideCard": "profielkaart verbergen",
+    "showCard": "profielkaart tonen",
+    "rightNow": "nu bezig",
+    "activity": {
+      "playing": "speelt",
+      "streaming": "streamt",
+      "listening": "luistert naar",
+      "watching": "kijkt",
+      "competing": "doet mee aan",
+      "hang": "ik ben nu"
+    },
+    "hang": {
+      "eating": "Aan het bikken",
+      "gaming": "AAN HET GAMEN",
+      "chilling": "Aan het chillen",
+      "focusing": "In de zone",
+      "brb": "Zo terug",
+      "inTransit": "Onderweg IRL",
+      "watching": "Dingen aan het kijken"
+    },
+    "elapsed": "{time} bezig",
+    "left": "nog {time}",
+    "idle": "even niks aan het doen.",
+    "emptyTitle": "niemand hier",
+    "emptyLede": "Lanyard kent dit Discord-account niet, of gaf geen antwoord.",
+    "emptyHint": "het volgt alleen mensen die in {server} zitten.",
+    "emptyServer": "de Discord-server",
+    "backHome": "terug naar home"
+  },
+  "statsfm": {
+    "seoTitle": "Betere stats.fm-stats van {name}",
+    "seoTitleNotFound": "Gebruiker niet gevonden",
+    "seoDescription": "Bekijk de gewogen stats.fm-stats van {name}!",
+    "range": {
+      "today": "vandaag",
+      "weeks": "4 weken",
+      "months": "6 maanden",
+      "lifetime": "altijd"
+    },
+    "stat": {
+      "genres": "genres",
+      "tracks": "nummers",
+      "artists": "artiesten",
+      "albums": "albums"
+    },
+    "context": {
+      "today": "top {stats} van vandaag",
+      "weeks": "top {stats} van de afgelopen 4 weken",
+      "months": "top {stats} van de afgelopen 6 maanden",
+      "lifetime": "top {stats} aller tijden"
+    },
+    "rankedBy": "{context}, gesorteerd op hoe vaak en hoe lang er geluisterd is · {profile}",
+    "profileLink": "{brand}-profiel",
+    "avatarAlt": "profielfoto van {name}",
+    "showGroup": "Wat je wilt zien",
+    "showLabel": "toon",
+    "rangeGroup": "Periode",
+    "rangeLabel": "periode",
+    "genresSoon": "genres zijn er nog niet.",
+    "loading": "laden…",
+    "error": "stats.fm gaf geen antwoord. probeer een andere periode, of kom straks terug.",
+    "empty": "niks afgespeeld in deze periode.",
+    "plays": "{n} keer gespeeld | {n} keer gespeeld",
+    "minutes": "{n} minuut | {n} minuten",
+    "unknown": "Onbekend",
+    "notFoundTitle": "niemand hier",
+    "notFoundLede": "stats.fm heeft geen gebruiker op dit adres.",
+    "backHome": "terug naar home"
+  }
+}

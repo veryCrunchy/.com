@@ -1,47 +1,108 @@
-const apiBase = "https://api.lanyard.rest/v1",
-  webSocketBase = "wss://api.lanyard.rest/socket";
+import { ref, shallowRef } from "vue";
 
-export default async function Lanyard(userId: string) {
+const webSocketBase = "wss://api.lanyard.rest/socket";
+
+const RECONNECT_BASE_MS = 1000;
+const RECONNECT_MAX_MS = 30000;
+const DEFAULT_HEARTBEAT_MS = 30000;
+
+/**
+ * Live Lanyard presence over a WebSocket. Client-only (needs `WebSocket`).
+ * Reconnects with exponential backoff until `dispose()` is called.
+ */
+export default function Lanyard(userId: string | string[]) {
   if (userId === undefined) throw new Error("Missing `userId` option.");
-  const socket = ref(new WebSocket(webSocketBase));
+
+  const socket = shallowRef<WebSocket | null>(null);
   const lanyardData = ref<ActivityData>();
 
-  let key = "subscribe_to_id";
-  if (typeof userId === "object") key = "subscribe_to_ids";
+  const key = Array.isArray(userId) ? "subscribe_to_ids" : "subscribe_to_id";
 
-  function setupSocket() {
-    socket.value.addEventListener("message", ({ data }: { data: any }) => {
-      const { d: status, op } = JSON.parse(data);
-      if (op === 0) lanyardData.value = status;
-    });
-    socket.value.addEventListener("open", () => {
+  let stopped = false;
+  let attempts = 0;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearHeartbeat() {
+    if (heartbeat !== undefined) clearInterval(heartbeat);
+    heartbeat = undefined;
+  }
+
+  function startHeartbeat(ws: WebSocket, intervalMs: number) {
+    clearHeartbeat();
+    heartbeat = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ op: 3 }));
+    }, intervalMs);
+  }
+
+  function scheduleReconnect() {
+    if (stopped || reconnectTimer !== undefined) return;
+
+    const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** attempts);
+    attempts += 1;
+
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined;
+      connect();
+    }, delay);
+  }
+
+  function connect() {
+    if (stopped) return;
+
+    const ws = new WebSocket(webSocketBase);
+    socket.value = ws;
+
+    ws.addEventListener("open", () => {
       // Subscribe to ID(s)
-      socket.value.send(
-        JSON.stringify({
-          op: 2,
-          d: {
-            [key]: userId,
-          },
-        })
-      );
-      socket.value.addEventListener("close", () => {
-        socket.value = new WebSocket(webSocketBase);
-        setupSocket();
-      });
+      ws.send(JSON.stringify({ op: 2, d: { [key]: userId } }));
+    });
+
+    ws.addEventListener("message", ({ data }: MessageEvent) => {
+      let message: { op?: number; d?: unknown };
+
+      try {
+        message = JSON.parse(String(data));
+      } catch {
+        return;
+      }
+
+      // op 1 = Hello: tells us how often to heartbeat.
+      if (message.op === 1) {
+        const interval = Number((message.d as { heartbeat_interval?: number } | undefined)?.heartbeat_interval);
+        startHeartbeat(ws, Number.isFinite(interval) && interval > 0 ? interval : DEFAULT_HEARTBEAT_MS);
+      }
+
+      // op 0 = Event (INIT_STATE / PRESENCE_UPDATE).
+      if (message.op === 0) {
+        attempts = 0;
+        lanyardData.value = message.d as ActivityData;
+      }
+    });
+
+    ws.addEventListener("close", () => {
+      if (socket.value === ws) clearHeartbeat();
+      scheduleReconnect();
     });
   }
-  setupSocket();
 
-  setInterval(() => {
-    if (socket.value.readyState)
-      socket.value.send(
-        JSON.stringify({
-          op: 3,
-        })
-      );
-  }, 30000);
+  /** Stops the socket for good: no heartbeat, no reconnect. */
+  function dispose() {
+    stopped = true;
+    clearHeartbeat();
 
-  return { socket, data: lanyardData };
+    if (reconnectTimer !== undefined) clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
+
+    const ws = socket.value;
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      ws.close();
+    }
+  }
+
+  connect();
+
+  return { socket, data: lanyardData, dispose };
 }
 export type Snowflake = `${bigint}`;
 export interface ActivityData {

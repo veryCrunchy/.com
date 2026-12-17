@@ -4,284 +4,241 @@
   const route = useRoute();
   const slug = computed(() => String(route.params.slug || ""));
 
-  const { data } = await useAsyncData(
+  const { data, error } = await useAsyncData(
     () => `cms-post-${slug.value}`,
-    () => $fetch(`/api/cms/posts/${slug.value}`),
-    {
-      default: () => ({
-        post: {
-          id: "",
-          slug: "",
-          title: "",
-          excerpt: null,
-          publishedAt: null,
-          tags: [],
-          coverImage: null,
-          content: null,
-        },
-      }),
-    }
+    () => $fetch(`/api/cms/posts/${slug.value}`)
   );
 
-  const post = computed(() => data.value.post);
+  // Unknown slugs used to render an empty page with a 200. Make them real 404s.
+  if (error.value && error.value.statusCode !== 404) {
+    throw createError({
+      statusCode: error.value.statusCode || 500,
+      statusMessage: "Couldn't load this post",
+      fatal: true,
+    });
+  }
+
+  if (!data.value?.post?.id) {
+    throw createError({ statusCode: 404, statusMessage: "Post not found", fatal: true });
+  }
+
+  const post = computed(() => data.value?.post ?? null);
+
+  const { t } = useI18n();
+  const { formatDate } = useLocaleDate();
 
   useSeoMeta({
-    title: computed(() => `${post.value.title} | veryCrunchy`),
+    title: computed(() => `${post.value?.title ?? ""} | veryCrunchy`),
     description: computed(
-      () => post.value.excerpt || "Writing, notes, and project posts from veryCrunchy."
+      () => post.value?.excerpt || t("blog.seoDescription")
     ),
-    ogTitle: computed(() => post.value.title),
+    ogTitle: computed(() => post.value?.title ?? ""),
     ogDescription: computed(
-      () => post.value.excerpt || "Writing, notes, and project posts from veryCrunchy."
+      () => post.value?.excerpt || t("blog.seoDescription")
     ),
-    ogImage: computed(() => post.value.coverImage?.url || ""),
+    ogImage: computed(() => post.value?.coverImage?.url || ""),
   });
 
-  function formatDate(value: string | null) {
-    if (!value) return "Recently updated";
 
-    return new Intl.DateTimeFormat("en", {
-      dateStyle: "long",
-    }).format(new Date(value));
-  }
+  const publishedLabel = computed(() =>
+    formatDate(post.value?.publishedAt, {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).toLowerCase()
+  );
+
+  const readingTime = computed(() => {
+    const text = (post.value?.content ?? "").replace(/<[^>]+>/g, " ").trim();
+    if (!text) return "";
+
+    const words = text.split(/\s+/).length;
+    return t("blog.readingTime", { n: Math.max(1, Math.round(words / 220)) });
+  });
+
+  const cover = computed(() => post.value?.coverImage ?? null);
+  const coverIsPortrait = computed(() =>
+    Boolean(cover.value?.width && cover.value?.height && cover.value.height > cover.value.width)
+  );
+  const coverRatio = computed(() =>
+    cover.value?.width && cover.value?.height ? `${cover.value.width} / ${cover.value.height}` : "3 / 2"
+  );
 </script>
 
 <template>
-  <main class="entry-page">
+  <main class="page">
     <article
-      class="entry-shell"
+      v-if="post"
+      class="post"
       data-directus-collection="posts"
       :data-directus-item="post.id"
     >
-      <NuxtLink to="/blog" class="entry-back">← All posts</NuxtLink>
-
-      <header class="entry-header">
-        <h1 data-directus-field="title">{{ post.title }}</h1>
-        <div class="entry-meta">
-          <span data-directus-field="published_at">{{ formatDate(post.publishedAt) }}</span>
-          <span v-if="post.tags.length" data-directus-field="tags">{{ post.tags.join(" · ") }}</span>
-        </div>
-        <p v-if="post.excerpt" class="entry-excerpt" data-directus-field="excerpt">{{ post.excerpt }}</p>
+      <header class="post-head">
+        <h1 class="post-title" data-directus-field="title">{{ post.title }}</h1>
+        <p v-if="publishedLabel || readingTime || post.tags.length" class="section-meta post-meta">
+          <time
+            v-if="post.publishedAt"
+            :datetime="post.publishedAt"
+            data-directus-field="published_at"
+          >{{ publishedLabel }}</time>
+          <span v-if="readingTime">{{ readingTime }}</span>
+          <span v-if="post.tags.length" data-directus-field="tags">{{ post.tags.join(", ") }}</span>
+        </p>
+        <p v-if="post.excerpt" class="page-lede muted" data-directus-field="excerpt">{{ post.excerpt }}</p>
       </header>
 
-      <div v-if="post.coverImage" class="entry-cover" data-directus-field="cover_image">
+      <figure
+        v-if="cover"
+        class="post-cover"
+        :class="{ 'post-cover--portrait': coverIsPortrait }"
+        data-directus-field="cover_image"
+      >
         <PhotoAsset
-          :src="post.coverImage.url"
-          :srcset="post.coverImage.srcset"
-          sizes="(min-width: 900px) 48rem, 100vw"
-          :fallback-src="post.coverImage.fallbackUrl"
-          :alt="post.coverImage.alt || post.title"
-          aspect-ratio="16 / 9"
+          :src="cover.url"
+          :srcset="cover.srcset"
+          :sizes="coverIsPortrait ? '(min-width: 44rem) 40rem, 92vw' : '(min-width: 77.5rem) 70.5rem, 92vw'"
+          :fallback-src="cover.fallbackUrl"
+          :blur-preview="cover.previewUrl"
+          :alt="cover.alt || post.title"
+          :aspect-ratio="coverRatio"
           loading="eager"
           fetchpriority="high"
         />
-      </div>
+        <figcaption v-if="cover.alt" class="caption">{{ cover.alt }}</figcaption>
+      </figure>
 
       <div
-        class="entry-content"
+        class="prose post-body"
         data-directus-field="content"
         v-html="post.content || ''"
       ></div>
+
+      <footer class="post-foot">
+        <hr class="rule" />
+        <NuxtLink to="/blog" class="text-link post-back">{{ t("blog.back") }}</NuxtLink>
+      </footer>
     </article>
   </main>
 </template>
 
 <style scoped>
-  .entry-page {
-    min-height: 100dvh;
-    padding: 7rem 1.25rem 6rem;
-    background:
-      radial-gradient(ellipse at 50% 0%, rgba(99, 102, 241, 0.08), transparent 55%),
-      linear-gradient(180deg, #06070a 0%, #0b0d11 100%);
-    color: #e2e8f0;
-  }
-
-  .entry-shell {
-    width: min(100%, 48rem);
-    margin: 0 auto;
-  }
-
-  .entry-back {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    font-size: 0.78rem;
-    letter-spacing: 0.06em;
-    color: #64748b;
-    transition: color 0.15s;
-  }
-
-  .entry-back:hover {
-    color: #94a3b8;
-  }
-
-  .entry-header {
-    margin-top: 2.5rem;
-    padding-bottom: 1.75rem;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.12);
-  }
-
-  .entry-header h1 {
-    font-family: "Syne", sans-serif;
-    font-size: clamp(2.4rem, 5.5vw, 4rem);
-    line-height: 1.0;
-    letter-spacing: -0.04em;
-    color: #f8fafc;
-    margin-bottom: 1rem;
-  }
-
-  .entry-meta {
+  .post-head {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.4rem 0;
-    font-size: 0.78rem;
-    letter-spacing: 0.06em;
-    color: #64748b;
+    flex-direction: column;
+    gap: 1.25rem;
+    margin-bottom: clamp(2.5rem, 5vw, 4rem);
   }
 
-  .entry-meta span + span::before {
-    content: "·";
-    margin: 0 0.55rem;
-    opacity: 0.5;
+  /* Big, but a step below the home page name and the index page titles. */
+  .post-title {
+    margin: 0;
+    max-width: 18ch;
+    font-weight: 800;
+    font-size: clamp(2.5rem, 6.4vw, 5.5rem);
+    line-height: 0.92;
+    letter-spacing: -0.045em;
+    overflow-wrap: anywhere;
   }
 
-  .entry-excerpt {
-    margin-top: 1.25rem;
-    font-family: "Instrument Serif", serif;
-    font-style: italic;
-    font-size: 1.15rem;
-    line-height: 1.75;
-    color: #94a3b8;
+  .post-meta > * + *::before {
+    content: " · ";
   }
 
-  .entry-cover {
-    overflow: hidden;
-    margin-top: 2rem;
-    border-radius: 1rem;
-    border: 1px solid rgba(148, 163, 184, 0.14);
-    background: rgba(15, 23, 42, 0.56);
+  .post-cover {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    margin: 0 0 clamp(2.5rem, 5vw, 4rem);
   }
 
-  .entry-cover :deep(img) {
-    width: 100%;
+  .post-cover--portrait {
+    max-width: 40rem;
+  }
+
+  /* Same measure as .prose so the closing hairline ends where the text does. */
+  .post-foot {
+    max-width: 66ch;
+    font-size: 1.1875rem;
+    margin-top: clamp(3.5rem, 7vw, 5.5rem);
+  }
+
+  .post-back {
+    display: inline-block;
+    padding: 0.75rem 0;
+    margin-top: 0.75rem;
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+  }
+
+  /* ── Rich text from the CMS ──
+     Tailwind's preflight strips list bullets and heading sizes,
+     and the kit's .prose only restores some of them. Fill in the rest here. */
+  .post-body :deep(ul) {
+    list-style: disc;
+  }
+
+  .post-body :deep(ol) {
+    list-style: decimal;
+  }
+
+  .post-body :deep(li + li),
+  .post-body :deep(li > ul),
+  .post-body :deep(li > ol) {
+    margin-top: 0.4em;
+  }
+
+  .post-body :deep(h1),
+  .post-body :deep(h4) {
+    margin-top: 2em;
+    color: var(--color-paper);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+  }
+
+  .post-body :deep(h1) {
+    font-size: 2rem;
+  }
+
+  .post-body :deep(h4) {
+    font-size: 1.2rem;
+  }
+
+  .post-body :deep(h2 + *),
+  .post-body :deep(h3 + *),
+  .post-body :deep(h4 + *) {
+    margin-top: 0.6em;
+  }
+
+  .post-body :deep(pre) {
+    color: var(--color-paper);
+  }
+
+  .post-body :deep(img),
+  .post-body :deep(video),
+  .post-body :deep(iframe) {
+    max-width: 100%;
+  }
+
+  .post-body :deep(table) {
     display: block;
-    object-fit: cover;
-  }
-
-  .entry-content {
-    margin-top: 2.5rem;
-    font-size: 1.0625rem;
-    line-height: 1.85;
-    color: #c8d0db;
-    font-feature-settings: "kern" 1, "liga" 1, "onum" 1;
-  }
-
-  /* Drop cap on the first paragraph */
-  .entry-content :deep(p:first-of-type)::first-letter {
-    float: left;
-    font-family: "Instrument Serif", serif;
-    font-size: 3.85rem;
-    font-style: normal;
-    line-height: 0.78;
-    margin-right: 0.08em;
-    margin-bottom: -0.04em;
-    color: #e4e4e7;
-  }
-
-  .entry-content :deep(h2),
-  .entry-content :deep(h3),
-  .entry-content :deep(h4) {
-    margin-top: 2.5rem;
-    margin-bottom: 0.65rem;
-    font-family: "Syne", sans-serif;
-    line-height: 1.08;
-    letter-spacing: -0.035em;
-    color: #f1f5f9;
-  }
-
-  .entry-content :deep(h2) {
-    font-size: 1.75rem;
-    padding-top: 0.25rem;
-    border-top: 1px solid rgba(148, 163, 184, 0.1);
-  }
-
-  .entry-content :deep(h3) {
-    font-size: 1.3rem;
-  }
-
-  .entry-content :deep(p),
-  .entry-content :deep(ul),
-  .entry-content :deep(ol) {
-    margin-bottom: 1.35rem;
-  }
-
-  .entry-content :deep(blockquote) {
-    margin: 2rem 0;
-  }
-
-  .entry-content :deep(a) {
-    color: #93c5fd;
-    text-decoration: underline;
-    text-decoration-color: rgba(147, 197, 253, 0.35);
-    text-underline-offset: 0.2em;
-    transition: color 0.15s, text-decoration-color 0.15s;
-  }
-
-  .entry-content :deep(a:hover) {
-    color: #bfdbfe;
-    text-decoration-color: rgba(191, 219, 254, 0.65);
-  }
-
-  .entry-content :deep(img) {
-    width: 100%;
-    display: block;
-    margin: 2rem 0;
-    border-radius: 0.75rem;
-  }
-
-  .entry-content :deep(blockquote) {
-    border-left: 2px solid rgba(148, 163, 184, 0.3);
-    padding: 0.1rem 0 0.1rem 1.5rem;
-    color: #94a3b8;
-    font-family: "Instrument Serif", serif;
-    font-style: italic;
-    font-size: 1.15rem;
-    line-height: 1.7;
-  }
-
-  .entry-content :deep(code) {
-    font-size: 0.875em;
-    font-family: "IBM Plex Mono", "Fira Code", ui-monospace, monospace;
-    background: rgba(15, 23, 42, 0.85);
-    border: 1px solid rgba(148, 163, 184, 0.14);
-    border-radius: 0.35rem;
-    padding: 0.12rem 0.38rem;
-    color: #a5b4fc;
-  }
-
-  .entry-content :deep(pre) {
     overflow-x: auto;
-    margin: 2rem 0;
-    padding: 1.25rem 1.5rem;
-    border-radius: 0.85rem;
-    background: #020617;
-    border: 1px solid rgba(148, 163, 184, 0.14);
+    border-collapse: collapse;
+    font-size: 0.95rem;
   }
 
-  @media (min-width: 900px) {
-    .entry-page {
-      padding-inline: 2rem;
-    }
+  .post-body :deep(th),
+  .post-body :deep(td) {
+    padding: 0.5rem 1rem 0.5rem 0;
+    border-bottom: 1px solid var(--color-rule);
+    text-align: left;
+    vertical-align: top;
   }
 
-  @media (max-width: 540px) {
-    .entry-page {
-      padding: 5.5rem 1rem 3rem;
-    }
-
-    .entry-cover {
-      border-radius: 0.75rem;
-    }
+  .post-body :deep(th) {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--color-faint);
   }
 </style>

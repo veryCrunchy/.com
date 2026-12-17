@@ -1022,7 +1022,7 @@
   }
 
   h1 {
-    font-family: "Syne", sans-serif;
+    font-family: var(--font-display);
     font-size: clamp(2rem, 4vw, 3.6rem);
   }
 
